@@ -1,184 +1,125 @@
 #include "BoxOverlay.hpp"
 
-#include "Config.hpp"
 #include "box_stream_protocol.h"
 
 #include <algorithm>
-#include <array>
-#include <chrono>
-#include <cerrno>
-#include <csignal>
-#include <cstdlib>
-#include <cstring>
-#include <fcntl.h>
 #include <iostream>
-#include <string>
-#include <sys/wait.h>
-#include <thread>
-#include <unistd.h>
 
 namespace {
-
-// NVIDIA format 0xd1 is A2B10G10R10: R occupies bits 0..9, G 10..19,
-// B 20..29, and the two alpha bits are 30..31.
-constexpr std::uint32_t VisibleColor = 0xC00FFC00U;
-constexpr std::uint32_t OccludedColor = 0xC00003FFU;
-constexpr std::uint32_t ContrastColor = 0xC0000000U;
-constexpr std::uint16_t ContrastMargin = 2;
-
-std::string defaultLauncher() {
-    std::array<char, 4096> executablePath{};
-    const ssize_t length = readlink("/proc/self/exe", executablePath.data(), executablePath.size() - 1);
-    if (length <= 0) return "render-current-pool.sh";
-    executablePath[static_cast<std::size_t>(length)] = '\0';
-    std::string path(executablePath.data());
-    const std::size_t executableSeparator = path.rfind('/');
-    if (executableSeparator == std::string::npos) return "render-current-pool.sh";
-    path.resize(executableSeparator);
-    const std::size_t buildSeparator = path.rfind('/');
-    if (buildSeparator == std::string::npos) return "render-current-pool.sh";
-    path.resize(buildSeparator);
-    path += "/tools/tu104-bar1-overlay/render-current-pool.sh";
-    if (access(path.c_str(), X_OK) == 0) return path;
-    return "render-current-pool.sh";
+constexpr auto RetryDelay = std::chrono::seconds(2);
 }
 
-}
+BoxOverlay::~BoxOverlay() { stop(); }
 
-BoxOverlay::~BoxOverlay() {
-    stop();
-}
-
-bool BoxOverlay::start(std::uint32_t repaintHz) {
-    if (running()) return true;
-    const std::string repaintHzText = std::to_string(repaintHz);
-    int pipes[2]{};
-    if (pipe2(pipes, O_CLOEXEC) != 0) {
-        std::cerr << "could not create BAR1 box pipe: " << std::strerror(errno) << '\n';
-        return false;
-    }
-    const pid_t child = fork();
-    if (child < 0) {
-        std::cerr << "could not fork BAR1 renderer: " << std::strerror(errno) << '\n';
-        close(pipes[0]);
-        close(pipes[1]);
-        return false;
-    }
-    if (child == 0) {
-        close(pipes[1]);
-        if (dup2(pipes[0], STDIN_FILENO) < 0) _exit(126);
-        close(pipes[0]);
-        setenv("BAR1_BOX_STREAM", "1", 1);
-        setenv("BAR1_HZ", repaintHzText.c_str(), 1);
-        const char* configured = std::getenv("WINSHIPPING_BOX_RENDERER");
-        const std::string launcher = configured != nullptr && configured[0] != '\0' ? configured : defaultLauncher();
-        if (launcher.find('/') == std::string::npos) execlp(launcher.c_str(), launcher.c_str(), static_cast<char*>(nullptr));
-        else execl(launcher.c_str(), launcher.c_str(), static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    close(pipes[0]);
-    const int flags = fcntl(pipes[1], F_GETFL);
-    if (flags < 0 || fcntl(pipes[1], F_SETFL, flags | O_NONBLOCK) < 0) {
-        std::cerr << "could not configure BAR1 box pipe: " << std::strerror(errno) << '\n';
-        close(pipes[1]);
-        kill(child, SIGTERM);
-        waitpid(child, nullptr, 0);
-        return false;
-    }
-    writeFd_ = pipes[1];
-    childPid_ = child;
+bool BoxOverlay::start(const std::string &domain, std::shared_ptr<const Tu104KernelAccess> kernelAccess, std::optional<unsigned> displayHead, bool noPause) {
+    if (active_) return true;
+    domain_ = domain;
+    kernelAccess_ = std::move(kernelAccess);
+    displayHead_ = displayHead;
+    noPause_ = noPause;
+    retryAt_ = {};
     sequence_ = 0;
     droppedFrames_ = 0;
-    return true;
-}
-
-bool BoxOverlay::running() {
-    if (childPid_ < 0 || writeFd_ < 0) return false;
-    int status = 0;
-    const pid_t result = waitpid(childPid_, &status, WNOHANG);
-    if (result == 0) return true;
-    close(writeFd_);
-    writeFd_ = -1;
-    childPid_ = -1;
+    pendingError_.clear();
+    active_ = true;
+    if (ensurePlane()) return true;
+    active_ = false;
     return false;
 }
 
-bool BoxOverlay::submit(const std::vector<Unreal::PlayerBox>& boxes) {
-    if (!running()) return false;
+bool BoxOverlay::ensurePlane() {
+    if (plane_) return true;
+    bool temporarilyUnavailable = false;
+    std::string error;
+    plane_ = Tu104PersistentPlane::create(domain_, error, &temporarilyUnavailable, kernelAccess_, noPause_, displayHead_);
+    if (plane_) {
+        pendingError_.clear();
+        return true;
+    }
+    if (!temporarilyUnavailable) {
+        std::cerr << "could not start retained display plane: " << error << '\n';
+        return false;
+    }
+    if (error != pendingError_) {
+        std::cerr << "retained display plane waiting for usable display state: " << error << '\n';
+        pendingError_ = error;
+    }
+    retryAt_ = std::chrono::steady_clock::now() + RetryDelay;
+    return true;
+}
+
+std::optional<OverlayViewport> BoxOverlay::viewport() {
+    if (!active_) return std::nullopt;
+    if (!plane_ && std::chrono::steady_clock::now() >= retryAt_ && !ensurePlane()) {
+        active_ = false;
+        return std::nullopt;
+    }
+    if (!plane_) return std::nullopt;
+    const OverlayViewport current = plane_->viewport();
+    if (!current) return std::nullopt;
+    return current;
+}
+
+bool BoxOverlay::submit(const std::vector<Unreal::PlayerBox>& boxes, const Vancar::Ui::UiDrawList* ui, RgbColor visibleColor, RgbColor occludedColor) {
+    if (!active_) return false;
+    const auto current = viewport();
+    if (!active_) return false;
+    if (!current) {
+        ++droppedFrames_;
+        return true;
+    }
     tu104_box_frame frame{};
     frame.magic = TU104_BOX_STREAM_MAGIC;
     frame.version = TU104_BOX_STREAM_VERSION;
-    const std::size_t targetCount = std::min<std::size_t>(
-        boxes.size(), TU104_BOX_STREAM_MAX_BOXES / 2);
-    if (boxes.size() > targetCount) {
+    frame.reference_width = static_cast<std::uint16_t>(current->width);
+    frame.reference_height = static_cast<std::uint16_t>(current->height);
+    frame.count = static_cast<std::uint16_t>(std::min<std::size_t>(boxes.size(), TU104_BOX_STREAM_MAX_BOXES));
+    frame.sequence = ++sequence_;
+    if (boxes.size() > frame.count) {
         static bool warned = false;
         if (!warned) {
-            std::cerr << "BAR1 box stream capacity exceeded: submitting "
-                      << targetCount << " of " << boxes.size() << " players\n";
+            std::cerr << "retained box capacity exceeded: submitting " << frame.count << " of " << boxes.size() << " boxes\n";
             warned = true;
         }
     }
-    frame.count = static_cast<std::uint16_t>(targetCount * 2);
-    frame.sequence = ++sequence_;
-    for (std::size_t index = 0; index < targetCount; ++index) {
-        const Unreal::PlayerBox& box = boxes[index];
-        const std::uint16_t shadowX = box.x > ContrastMargin
-            ? static_cast<std::uint16_t>(box.x - ContrastMargin) : 0;
-        const std::uint16_t shadowY = box.y > ContrastMargin
-            ? static_cast<std::uint16_t>(box.y - ContrastMargin) : 0;
-        const std::uint32_t shadowRight = std::min<std::uint32_t>(
-            Config::BoxScreenWidth,
-            static_cast<std::uint32_t>(box.x) + box.width + ContrastMargin);
-        const std::uint32_t shadowBottom = std::min<std::uint32_t>(
-            Config::BoxScreenHeight,
-            static_cast<std::uint32_t>(box.y) + box.height + ContrastMargin);
-        frame.boxes[index * 2] = tu104_box{
-            shadowX,
-            shadowY,
-            static_cast<std::uint16_t>(shadowRight - shadowX),
-            static_cast<std::uint16_t>(shadowBottom - shadowY),
-            ContrastColor
-        };
-        frame.boxes[index * 2 + 1] = tu104_box{
-            box.x,
-            box.y,
-            box.width,
-            box.height,
-            box.visible ? VisibleColor : OccludedColor
-        };
+    for (std::size_t index = 0; index < frame.count; ++index) {
+        const auto &box = boxes[index];
+        frame.boxes[index] = tu104_box{box.x, box.y, box.width, box.height, box.visible ? rgbToA2R10G10B10(visibleColor) : rgbToA2R10G10B10(occludedColor)};
     }
-    for (;;) {
-        const ssize_t result = write(writeFd_, &frame, sizeof(frame));
-        if (result == static_cast<ssize_t>(sizeof(frame))) return true;
-        if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            ++droppedFrames_;
-            return true;
-        }
-        if (result < 0 && errno == EINTR) continue;
-        if (result < 0 && errno == EPIPE) {
-            running();
-            return false;
-        }
-        std::cerr << "BAR1 box-frame write failed: "
-                  << (result < 0 ? std::strerror(errno) : "partial pipe write") << '\n';
+    std::string error;
+    bool temporarilyUnavailable = false;
+    if (plane_->render(frame, ui, error, &temporarilyUnavailable)) return true;
+    std::cerr << "retained display plane update failed: " << error << '\n';
+    if (!temporarilyUnavailable) {
+        active_ = false;
         return false;
     }
+    std::string cleanupError;
+    if (!plane_->close(cleanupError)) {
+        std::cerr << "retained display plane transition cleanup deferred: " << cleanupError << '\n';
+        active_ = false;
+        return false;
+    }
+    plane_.reset();
+    pendingError_ = error;
+    retryAt_ = std::chrono::steady_clock::now() + RetryDelay;
+    ++droppedFrames_;
+    return true;
 }
 
+bool BoxOverlay::running() const { return active_; }
+
 void BoxOverlay::stop() {
-    if (writeFd_ >= 0) {
-        close(writeFd_);
-        writeFd_ = -1;
+    if (plane_) {
+        std::string error;
+        if (!plane_->close(error)) std::cerr << "retained display plane cleanup deferred: " << error << '\n';
     }
-    if (childPid_ < 0) return;
-    for (int attempt = 0; attempt < 200; ++attempt) {
-        if (waitpid(childPid_, nullptr, WNOHANG) == childPid_) {
-            childPid_ = -1;
-            return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    kill(childPid_, SIGTERM);
-    waitpid(childPid_, nullptr, 0);
-    childPid_ = -1;
+    plane_.reset();
+    kernelAccess_.reset();
+    displayHead_.reset();
+    noPause_ = false;
+    domain_.clear();
+    pendingError_.clear();
+    retryAt_ = {};
+    active_ = false;
 }

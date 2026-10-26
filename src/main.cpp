@@ -1,9 +1,16 @@
 #include "Config.hpp"
 #include "BoxOverlay.hpp"
-#include "Dtb.hpp"
+#include "app/MenuSettings.hpp"
+#include "memory/Dtb.hpp"
+#include "memory/NativeMemory.hpp"
+#include "memory/WindowsAttach.hpp"
+#include "diagnostics/OffsetProbe.hpp"
+#include "input/EvdevMouse.hpp"
+#include "input/MouseMotion.hpp"
+#include "overlay/native/Tu104PersistentPlane.hpp"
+#include "ui/ControlMenu.hpp"
 #include "Unreal.hpp"
 
-#include "memflow.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,13 +27,9 @@
 #include <iomanip>
 #include <iostream>
 #include <optional>
-#include <pwd.h>
-#include <set>
 #include <sstream>
 #include <string>
-#include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -37,107 +40,15 @@ void requestStop(int) {
     stopRequested = 1;
 }
 
-void addPluginDirectory(Inventory* inventory, std::set<std::string>& addedDirectories, const std::filesystem::path& directory) {
-    std::error_code error;
-    if (!std::filesystem::is_directory(directory, error)) return;
-    bool containsPlugin = false;
-    for (std::filesystem::directory_iterator iterator(directory, error); !error && iterator != std::filesystem::directory_iterator(); iterator.increment(error)) {
-        const std::string filename = iterator->path().filename().string();
-        const std::string extension = iterator->path().extension().string();
-        if (filename.rfind("libmemflow_", 0) == 0 && (extension == ".so" || extension == ".dylib" || extension == ".dll")) {
-            containsPlugin = true;
-            break;
-        }
-    }
-    if (!containsPlugin) return;
-    const std::string path = directory.string();
-    if (!addedDirectories.insert(path).second) return;
-    if (mf_inventory_add_dir(inventory, path.c_str()) == 0) std::cerr << "added memflow plugin search path: " << path << '\n';
-}
-
-void addUserPluginDirectory(Inventory* inventory, std::set<std::string>& addedDirectories, uid_t uid) {
-    const passwd* user = getpwuid(uid);
-    if (user == nullptr || user->pw_dir == nullptr || user->pw_dir[0] == '\0') return;
-    addPluginDirectory(inventory, addedDirectories, std::filesystem::path(user->pw_dir) / ".local/lib/memflow");
-}
-
-void addOwnedPathPluginDirectory(Inventory* inventory, std::set<std::string>& addedDirectories, std::filesystem::path path) {
-    while (!path.empty()) {
-        struct stat status{};
-        if (stat(path.c_str(), &status) == 0) addUserPluginDirectory(inventory, addedDirectories, status.st_uid);
-        if (path == path.root_path()) break;
-        path = path.parent_path();
-    }
-}
-
-void addEnvironmentUserPluginDirectory(Inventory* inventory, std::set<std::string>& addedDirectories, const char* name) {
-    const char* value = std::getenv(name);
-    if (value == nullptr || value[0] == '\0') return;
-    char* end = nullptr;
-    const unsigned long uid = std::strtoul(value, &end, 10);
-    if (end != value && *end == '\0') addUserPluginDirectory(inventory, addedDirectories, static_cast<uid_t>(uid));
-}
-
-Inventory* discoverMemflowPlugins() {
-    Inventory* inventory = mf_inventory_scan();
-    if (inventory == nullptr) return nullptr;
-
-    std::set<std::string> addedDirectories;
-    const char* sudoUser = std::getenv("SUDO_USER");
-    if (sudoUser != nullptr && sudoUser[0] != '\0') {
-        const passwd* user = getpwnam(sudoUser);
-        if (user != nullptr) addUserPluginDirectory(inventory, addedDirectories, user->pw_uid);
-    }
-    addEnvironmentUserPluginDirectory(inventory, addedDirectories, "SUDO_UID");
-    addEnvironmentUserPluginDirectory(inventory, addedDirectories, "PKEXEC_UID");
-    addUserPluginDirectory(inventory, addedDirectories, getuid());
-    addUserPluginDirectory(inventory, addedDirectories, geteuid());
-
-    std::error_code error;
-    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error) {
-        addOwnedPathPluginDirectory(inventory, addedDirectories, executable);
-        addPluginDirectory(inventory, addedDirectories, executable.parent_path());
-        addPluginDirectory(inventory, addedDirectories, executable.parent_path() / "memflow");
-        addPluginDirectory(inventory, addedDirectories, executable.parent_path().parent_path() / "lib/memflow");
-    }
-    const std::filesystem::path workingDirectory = std::filesystem::current_path(error);
-    if (!error) addOwnedPathPluginDirectory(inventory, addedDirectories, workingDirectory);
-
-    addPluginDirectory(inventory, addedDirectories, "/usr/local/lib/memflow");
-    addPluginDirectory(inventory, addedDirectories, "/usr/local/lib64/memflow");
-    addPluginDirectory(inventory, addedDirectories, "/usr/lib/memflow");
-    addPluginDirectory(inventory, addedDirectories, "/usr/lib64/memflow");
-    return inventory;
-}
-
-struct Arguments {
-    double smoothing{Config::DefaultSmoothing};
-    std::optional<double> vehicleSmoothing;
-    std::array<std::optional<double>, static_cast<std::size_t>(Unreal::WeaponCategory::Count)> weaponSmoothing;
+struct Arguments : MenuSettings {
+    std::optional<unsigned> displayHead;
+    std::optional<std::string> mouseEvdev;
+    bool noPause{};
     bool clearAim{};
     bool readOnly{};
+    bool offsetProbe{};
     bool boneProbe{};
-    bool ignoreIsABot{};
-    bool ignoreTeams{};
-    bool printActors{};
-    bool chams{};
-    bool boxes{};
-    bool debug{};
-    std::uint32_t boxRepaintHz{Config::DefaultBoxRepaintHz};
-    std::optional<Unreal::ItemRarity> rarity;
-    std::string itemName;
 };
-
-std::optional<std::uint32_t> parseBoxRepaintHz(std::string_view value) {
-    const std::string text(value);
-    char* end = nullptr;
-    errno = 0;
-    const unsigned long parsed = std::strtoul(text.c_str(), &end, 10);
-    if (errno != 0 || end == text.c_str() || *end != '\0' ||
-        parsed == 0 || parsed > 100000) return std::nullopt;
-    return static_cast<std::uint32_t>(parsed);
-}
 
 std::optional<Unreal::WeaponCategory> parseWeaponCategory(std::string_view value) {
     std::string normalized;
@@ -167,6 +78,18 @@ std::optional<double> parseSmoothingValue(std::string_view value) {
         return std::nullopt;
     }
     if (consumed != value.size() || !std::isfinite(parsed) || parsed < 1.0) return std::nullopt;
+    return parsed;
+}
+
+std::optional<double> parseMouseDegreesPerCount(std::string_view value) {
+    std::size_t consumed{};
+    double parsed{};
+    try {
+        parsed = std::stod(std::string(value), &consumed);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    if (consumed != value.size() || !std::isfinite(parsed) || parsed < 0.001 || parsed > 0.2) return std::nullopt;
     return parsed;
 }
 
@@ -219,26 +142,37 @@ std::optional<Unreal::ItemRarity> parseItemRarity(std::string_view value) {
 }
 
 void printUsage(std::ostream& output, const char* executable) {
-    output << "usage: " << executable << " [--smoothing FLOAT] [--vehicle-smoothing FLOAT] [--weapon-smoothing TYPE=FLOAT] [--item-name \"NAME\" [--rarity RARITY]] [--chams|--boxes] [--hz HZ] [--debug] [--clear-aim] [--read-only] [--bone-probe] [--ignore-isabot] [--ignore-teams] [--print-actors]\n";
+    output << "usage: " << executable << " [--smoothing FLOAT] [--vehicle-smoothing FLOAT] [--weapon-smoothing TYPE=FLOAT] [--aim-mode memory|mouse] [--mouse-degrees-per-count FLOAT] [--mouse-evdev PATH] [--item-name NAME] [--rarity RARITY] [--boxes|--chams|--no-boxes] [--menu|--no-menu] [--display-head 0..7] [--no-pause] [--debug] [--clear-aim] [--read-only] [--offset-probe] [--bone-probe] [--ignore-isabot|--exclude-isabot] [--ignore-teams] [--print-actors]\n";
     output << "  --smoothing FLOAT  divide pitch/yaw correction by FLOAT each iteration (default " << Config::DefaultSmoothing << ")\n";
+    output << "  --no-aim           disable right-mouse pawn targeting for this launch\n";
+    output << "  --aim-mode MODE    aim through controller memory or the guest's emulated mouse (default memory)\n";
+    output << "  --mouse-degrees-per-count FLOAT  mouse-mode angular scale from 0.001 to 0.2 (default 0.05)\n";
+    output << "  --mouse-evdev PATH  select a configured VM mouse when more than one relative evdev mouse exists\n";
     output << "  --vehicle-smoothing FLOAT  use FLOAT instead while the local pawn is on a vehicle\n";
-    output << "  --weapon-smoothing TYPE=FLOAT  repeatable held-weapon override; TYPE is pistol, shotgun, rifle, smg, sniper, launcher, bow, minigun, melee, utility, unarmed, or unknown\n";
+    output << "  --weapon-smoothing TYPE=FLOAT  repeatable held-weapon override; defaults: sniper=1, shotgun=9\n";
     output << "  --item-name NAME   find ground pickups containing NAME and aim at the nearest while Y is held\n";
     output << "  --rarity RARITY    restrict item-name matches to RARITY or higher (Common through Unattainable)\n";
-    output << "  --chams            apply the engine highlight to aim-eligible player pawns\n";
-    output << "  --boxes            draw host-side boxes; green when visible, red when occluded\n";
-    output << "  --hz HZ            BAR1 repaint rate for --boxes (default " << Config::DefaultBoxRepaintHz << ", range 1-100000)\n";
+    output << "  --chams            apply the engine highlight instead of boxes\n";
+    output << "  --boxes            draw retained-plane boxes (default); --no-boxes disables them\n";
+    output << "  --menu             enable the Vancar-style display menu (default); --no-menu disables it; right Shift toggles visibility\n";
+    output << "  --display-head N   draw on NVIDIA display head N instead of the automatically selected head\n";
+    output << "  --no-pause         keep the VM running during retained-plane setup, transitions, and cleanup\n";
     output << "  --debug            print one-second box, camera, player, and delivery diagnostics\n";
     output << "  --clear-aim        clear pending controller rotation input and exit\n";
-    output << "  --read-only        disable targeting and memory writes while still reporting right-click\n";
+    output << "  --read-only        disable targeting, highlighting, the menu, and scanout writes\n";
+    output << "  --offset-probe     inspect the saved world-offset chain once without writing guest memory\n";
     output << "  --bone-probe       resolve sample bones once and exit without writing memory\n";
-    output << "  --ignore-isabot    include AI-controlled player states in output, aim, chams, and boxes\n";
+    output << "  --ignore-isabot    include AI-controlled player states (default); --exclude-isabot filters them\n";
     output << "  --ignore-teams     allow aim, chams, and boxes to affect pawns on the local team\n";
     output << "  --print-actors     print every resolved pawn instead of the closest five\n";
 }
 
-std::optional<Arguments> parseArguments(int argc, char** argv) {
+std::optional<Arguments> parseArguments(int argc, char** argv, const MenuSettings& defaults) {
     Arguments arguments{};
+    static_cast<MenuSettings&>(arguments) = defaults;
+    bool explicitBoxes{};
+    bool explicitChams{};
+    bool explicitMenu{};
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
         if (argument == "--help" || argument == "-h") {
@@ -253,12 +187,74 @@ std::optional<Arguments> parseArguments(int argc, char** argv) {
             arguments.readOnly = true;
             continue;
         }
+        if (argument == "--no-pause") {
+            arguments.noPause = true;
+            continue;
+        }
+        if (argument == "--aim-mode" && index + 1 < argc) {
+            const std::string value = argv[++index];
+            if (value == "memory") arguments.aimOutputMode = AimOutputMode::Memory;
+            else if (value == "mouse") arguments.aimOutputMode = AimOutputMode::Mouse;
+            else {
+                std::cerr << "--aim-mode must be memory or mouse\n";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (argument == "--mouse-degrees-per-count" && index + 1 < argc) {
+            const std::string value = argv[++index];
+            const auto parsed = parseMouseDegreesPerCount(value);
+            if (!parsed) {
+                std::cerr << "--mouse-degrees-per-count must be between 0.001 and 0.2\n";
+                return std::nullopt;
+            }
+            arguments.mouseDegreesPerCount = *parsed;
+            continue;
+        }
+        if (argument == "--mouse-evdev" && index + 1 < argc) {
+            arguments.mouseEvdev = argv[++index];
+            if (arguments.mouseEvdev->empty()) {
+                std::cerr << "--mouse-evdev cannot be empty\n";
+                return std::nullopt;
+            }
+            continue;
+        }
+        if (argument == "--no-menu") {
+            arguments.menuEnabled = false;
+            continue;
+        }
+        if (argument == "--menu") {
+            arguments.menuEnabled = true;
+            explicitMenu = true;
+            continue;
+        }
+        if (argument == "--display-head" && index + 1 < argc) {
+            const std::string value = argv[++index];
+            if (value.size() != 1 || value[0] < '0' || value[0] > '7') {
+                std::cerr << "--display-head must be a number from 0 to 7\n";
+                return std::nullopt;
+            }
+            arguments.displayHead = static_cast<unsigned>(value[0] - '0');
+            continue;
+        }
+        if (argument == "--no-aim") {
+            arguments.aimEnabled = false;
+            continue;
+        }
+        if (argument == "--offset-probe") {
+            arguments.offsetProbe = true;
+            continue;
+        }
         if (argument == "--bone-probe") {
             arguments.boneProbe = true;
             continue;
         }
         if (argument == "--ignore-isabot") {
             arguments.ignoreIsABot = true;
+            continue;
+        }
+        if (argument == "--exclude-isabot") {
+            arguments.ignoreIsABot = false;
             continue;
         }
         if (argument == "--ignore-teams") {
@@ -271,24 +267,26 @@ std::optional<Arguments> parseArguments(int argc, char** argv) {
         }
         if (argument == "--chams") {
             arguments.chams = true;
+            arguments.boxes = false;
+            explicitChams = true;
+            continue;
+        }
+        if (argument == "--no-chams") {
+            arguments.chams = false;
             continue;
         }
         if (argument == "--boxes") {
             arguments.boxes = true;
+            arguments.chams = false;
+            explicitBoxes = true;
+            continue;
+        }
+        if (argument == "--no-boxes") {
+            arguments.boxes = false;
             continue;
         }
         if (argument == "--debug") {
             arguments.debug = true;
-            continue;
-        }
-        if ((argument == "--hz" || argument == "--box-hz") && index + 1 < argc) {
-            const std::string value = argv[++index];
-            const auto parsed = parseBoxRepaintHz(value);
-            if (!parsed.has_value()) {
-                std::cerr << argument << " must be an integer from 1 through 100000\n";
-                return std::nullopt;
-            }
-            arguments.boxRepaintHz = *parsed;
             continue;
         }
         if (argument == "--item-name" && index + 1 < argc) {
@@ -351,21 +349,20 @@ std::optional<Arguments> parseArguments(int argc, char** argv) {
         std::cerr << "--clear-aim and --bone-probe cannot be used together\n";
         return std::nullopt;
     }
-    if (arguments.rarity.has_value() && arguments.itemName.empty()) {
-        std::cerr << "--rarity requires --item-name\n";
-        return std::nullopt;
-    }
-    if (arguments.chams && arguments.boxes) {
+    if (explicitBoxes && explicitChams) {
         std::cerr << "--chams and --boxes are alternatives and cannot be combined\n";
         return std::nullopt;
     }
-    if (arguments.readOnly && arguments.boxes) {
-        std::cerr << "--boxes writes scanout VRAM and cannot be combined with --read-only\n";
+    if (arguments.readOnly && (explicitBoxes || explicitMenu)) {
+        std::cerr << "--read-only cannot be combined with an explicitly requested display plane or menu\n";
         return std::nullopt;
     }
-    if (arguments.debug && !arguments.boxes) {
-        std::cerr << "--debug requires --boxes\n";
-        return std::nullopt;
+    if (arguments.readOnly) {
+        arguments.boxes = false;
+        arguments.chams = false;
+        arguments.menuEnabled = false;
+        arguments.aimEnabled = false;
+        arguments.debug = false;
     }
     return arguments;
 }
@@ -375,26 +372,36 @@ const char* boneSourceName(Unreal::BoneArraySource source) {
     return "mesh+0x670";
 }
 
-bool validPrimaryModule(ProcessInstance<>& process, std::uint64_t imageBase) {
-    ModuleInfo module{};
-    if (process.primary_module(&module) != 0) return false;
-    return module.base == imageBase && module.name != nullptr && module.name[0] != '\0';
+bool validPrimaryModule(GuestProcess& process, std::uint64_t imageBase) {
+    WindowsModuleInfo module{};
+    if (process.primary_module(&module) != 0 || module.base != imageBase || module.name.empty()) return false;
+    std::array<std::uint8_t, 0x1000> header{};
+    if (process.read(imageBase, MutableBytes(header)) != 0 || header[0] != 'M' || header[1] != 'Z') return false;
+    std::uint32_t peOffset{};
+    std::memcpy(&peOffset, header.data() + 0x3c, sizeof(peOffset));
+    return peOffset <= 0x800 && peOffset + 4 <= header.size() && std::memcmp(header.data() + peOffset, "PE\0\0", 4) == 0;
 }
 
-bool validProcessDtb(OsInstance<>& os, Pid pid, std::uint64_t dtb, std::uint64_t imageBase) {
-    ProcessInfo candidateInfo{};
+bool validProcessDtb(WindowsKernel& os, std::uint32_t pid, std::uint64_t dtb, std::uint64_t imageBase) {
+    WindowsProcessInfo candidateInfo{};
     if (os.process_info_by_pid(pid, &candidateInfo) != 0) return false;
     candidateInfo.dtb1 = dtb;
     candidateInfo.dtb2 = Address_INVALID;
 
-    ProcessInstance<> candidate;
+    GuestProcess candidate;
     if (os.process_by_info(candidateInfo, &candidate) != 0) return false;
     return validPrimaryModule(candidate, imageBase);
 }
 
-std::optional<std::uint64_t> discoverImageBase(OsInstance<>& os, const ProcessInfo& processInfo, MemoryView& physicalMemory, std::uint64_t dtb, const Dtb::PhysicalRanges& ranges) {
+std::optional<std::uint64_t> discoverImageBase(WindowsKernel& os, const WindowsProcessInfo& processInfo, GuestPhysicalMemory& physicalMemory, std::uint64_t dtb, const Dtb::PhysicalRanges& ranges) {
+    GuestProcess process;
+    WindowsModuleInfo module{};
+    if (os.process_by_info(processInfo, &process) == 0 && process.primary_module(&module) == 0 && module.base >= 0x10000 && module.base <= 0x00007FFFFFFFFFFF && (module.base & 0xFFFF) == 0) {
+        std::cerr << "read image base 0x" << std::hex << module.base << " from native EPROCESS layout" << std::dec << '\n';
+        return module.base;
+    }
     std::array<std::uint8_t, 0x400> eprocess{};
-    if (os.read_raw_into(processInfo.address, CSliceMut<std::uint8_t>(eprocess)) != 0) return std::nullopt;
+    if (os.read(processInfo.address, MutableBytes(eprocess)) != 0) return std::nullopt;
 
     const auto plausibleImageBase = [](std::uint64_t address) {
         return address >= 0x10000 && address <= 0x00007FFFFFFFFFFF && (address & 0xFFFF) == 0;
@@ -458,16 +465,16 @@ std::optional<DtbCacheRecord> loadDtbCache() {
     return record;
 }
 
-void saveDtbCache(const ProcessInfo& processInfo, std::uint64_t imageBase, std::uint64_t recoveredDtb) {
+void saveDtbCache(const WindowsProcessInfo& processInfo, std::uint64_t imageBase, std::uint64_t recoveredDtb) {
     std::ofstream output(dtbCachePath(), std::ios::trunc);
     if (!output) return;
     output << std::hex << processInfo.address << ' ' << static_cast<std::uint32_t>(processInfo.pid) << ' ' << imageBase << ' ' << processInfo.dtb1 << ' ' << recoveredDtb << '\n';
 }
 
-std::optional<std::uint64_t> configureDtb(OsInstance<>& os, const ProcessInfo& processInfo, MemoryView& physicalMemory, std::uint64_t imageBase, const Dtb::PhysicalRanges& ranges) {
-    const Pid pid = processInfo.pid;
+std::optional<std::uint64_t> configureDtb(WindowsKernel& os, const WindowsProcessInfo& processInfo, GuestPhysicalMemory& physicalMemory, std::uint64_t imageBase, const Dtb::PhysicalRanges& ranges) {
+    const std::uint32_t pid = processInfo.pid;
     const std::uint64_t reportedDtb = processInfo.dtb1;
-    const std::uint64_t maskedDtb = Dtb::maskReported(reportedDtb);
+    const std::uint64_t maskedDtb = Dtb::mask(reportedDtb);
     if (reportedDtb != maskedDtb) std::cerr << "masked protected DTB: 0x" << std::hex << reportedDtb << " -> 0x" << maskedDtb << std::dec << '\n';
 
     if (Dtb::mapsPeImage(physicalMemory, maskedDtb, imageBase, ranges) && validProcessDtb(os, pid, maskedDtb, imageBase)) return maskedDtb;
@@ -480,7 +487,7 @@ std::optional<std::uint64_t> configureDtb(OsInstance<>& os, const ProcessInfo& p
         }
     }
 
-    std::cerr << "reported DTB did not produce a valid image and PEB; scanning physical PML4 candidates\n";
+    std::cerr << "reported DTB did not produce a valid PE image; scanning physical PML4 candidates\n";
     const auto candidates = Dtb::recoverPeCandidates(physicalMemory, imageBase, ranges);
     std::cerr << "found " << candidates.size() << " PE-valid DTB candidates\n";
     for (const std::uint64_t candidate : candidates) {
@@ -505,8 +512,7 @@ std::string renderFrame(const Unreal::ActorSnapshot& snapshot, const std::option
     frame << "boxes=";
     if (!arguments.boxes) frame << "disabled";
     else if (!boxCount.has_value()) frame << "renderer unavailable";
-    else frame << "active=" << *boxCount << " green=visible red=occluded repaint="
-               << arguments.boxRepaintHz << "Hz";
+    else frame << "active=" << *boxCount << " visible/occluded retained-plane";
     frame << '\n';
     frame << "ground-item=";
     if (arguments.itemName.empty()) frame << "disabled";
@@ -539,14 +545,14 @@ std::string renderFrame(const Unreal::ActorSnapshot& snapshot, const std::option
     else if (!aim.has_value()) frame << "context unavailable";
     else if (aim->target == 0) frame << (itemButtonDown ? "no matching ground item" : (llamaButtonDown ? "no llama" : (aim->activationDown ? "no enemy pawn" : "idle (no enemy pawn)")));
     else {
-        frame << (aim->activationDown ? (aim->wroteAngles ? "active" : "write failed") : "idle") << " local=0x" << std::hex << aim->localPawn << " target=0x" << aim->target << std::dec;
+        frame << (aim->activationDown ? (aim->inputApplied ? "active" : "input failed") : "idle") << " local=0x" << std::hex << aim->localPawn << " target=0x" << aim->target << std::dec;
         if (aim->targetBone == -3) frame << " type=ground-item";
         else if (aim->targetBone == -2) frame << " type=llama";
         else frame << " teams=" << static_cast<unsigned int>(aim->localTeam) << "->" << static_cast<unsigned int>(aim->targetTeam) << " bone=" << aim->targetBone;
         frame << " distance=" << std::fixed << std::setprecision(1) << aim->targetDistanceMeters << "m fov_delta=" << std::setprecision(2) << aim->angularDistance;
         frame << " camera=(" << aim->cameraPitch << ',' << aim->cameraYaw << ") desired=(" << aim->desiredPitch << ',' << aim->desiredYaw << ") output=(" << aim->outputPitch << ',' << aim->outputYaw << ')';
     }
-    frame << " activation=right-click:" << (rightButtonDown ? "down" : "up") << " llama-U:" << (llamaButtonDown ? "down" : "up") << " item-Y:" << (itemButtonDown ? "down" : "up") << " smoothing=" << std::fixed << std::setprecision(2) << ((llamaButtonDown || itemButtonDown) ? 1.0 : pawnSmoothing) << '\n';
+    frame << " activation=right-click:" << (rightButtonDown ? "down" : "up") << " llama-U:" << (llamaButtonDown ? "down" : "up") << " item-Y:" << (itemButtonDown ? "down" : "up") << " mode=" << (arguments.aimOutputMode == AimOutputMode::Memory ? "memory" : "mouse") << " smoothing=" << std::fixed << std::setprecision(2) << ((llamaButtonDown || itemButtonDown) ? 1.0 : pawnSmoothing) << '\n';
     std::vector<const Unreal::ActorPosition*> positions;
     positions.reserve(snapshot.positions.size());
     for (const Unreal::ActorPosition& position : snapshot.positions) {
@@ -600,7 +606,7 @@ void printBoxDebug(const Unreal::ActorSnapshot& snapshot,
               << " camera_fail=" << counters.cameraFailures
               << " empty_with_targets=" << counters.emptyFramesWithTargets
               << " submitted=" << (submitted - counters.previousSubmitted)
-              << " pipe_dropped=" << (dropped - counters.previousDropped) << '\n';
+              << " retained_dropped=" << (dropped - counters.previousDropped) << '\n';
     std::cout << "[box-debug] snapshot raw=" << snapshot.rawCount
               << " reported=" << snapshot.reportedCount
               << " positioned=" << snapshot.positions.size()
@@ -664,7 +670,13 @@ void printBoxDebug(const Unreal::ActorSnapshot& snapshot,
 }
 
 int main(int argc, char** argv) {
-    const auto arguments = parseArguments(argc, argv);
+    const std::filesystem::path menuConfigPath = defaultMenuSettingsPath();
+    MenuSettings persistentSettings;
+    std::vector<std::string> configWarnings;
+    std::string configError;
+    if (!loadMenuSettings(menuConfigPath, persistentSettings, configWarnings, configError)) std::cerr << "menu config: " << configError << '\n';
+    for (const std::string& warning : configWarnings) std::cerr << "menu config: " << warning << '\n';
+    auto arguments = parseArguments(argc, argv, persistentSettings);
     if (!arguments.has_value()) return argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h") ? 0 : 2;
 
     if (Config::TargetProcessName.empty()) {
@@ -672,71 +684,51 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    mf_log_init(LevelFilter::LevelFilter_Warn);
-    Inventory* inventory = discoverMemflowPlugins();
-    if (inventory == nullptr) {
-        std::cerr << "could not initialize memflow plugin discovery\n";
+    GuestPhysicalMemory physicalMemory;
+    Dtb::PhysicalRanges physicalRanges;
+    WindowsKernel os;
+    std::string attachmentError;
+    if (!Winshipping::attachWindowsKernel(std::string(Config::QemuTarget), physicalMemory, physicalRanges, os, attachmentError)) {
+        std::cerr << "could not attach to Windows guest: " << attachmentError << '\n';
         return 1;
     }
 
-    ConnectorInstance<> connector;
-    if (mf_inventory_create_connector(inventory, "qemu", Config::QemuTarget.data(), &connector) != 0) {
-        std::cerr << "could not find or attach memflow-qemu to " << Config::QemuTarget << "; install the plugin in the standard memflow directory or set MEMFLOW_PLUGIN_PATH\n";
-        mf_inventory_free(inventory);
-        return 1;
-    }
-
-    ConnectorInstance<> scanner = connector.clone();
-    const PhysicalMemoryMetadata metadata = scanner.metadata();
-    const auto ranges = Dtb::physicalRanges(metadata);
-    if (!ranges.has_value()) {
-        std::cerr << "unsupported guest physical layout: max=0x" << std::hex << metadata.max_address << " real_size=0x" << metadata.real_size << std::dec << '\n';
-        mf_inventory_free(inventory);
-        return 1;
-    }
-    MemoryView physicalMemory = scanner.phys_view();
-
-    OsInstance<> os;
-    if (mf_inventory_create_os(inventory, "win32", "", &connector, &os) != 0) {
-        std::cerr << "could not initialize memflow-win32\n";
-        mf_inventory_free(inventory);
-        return 1;
-    }
-    mf_inventory_free(inventory);
-
-    std::optional<ProcessInfo> exactProcessInfo;
-    std::vector<ProcessInfo> protectedNameMatches;
-    const std::string_view targetName = Config::TargetProcessName;
-    const std::size_t suffix = targetName.find("-Win64");
-    const std::string_view protectedName = suffix == std::string_view::npos ? targetName : targetName.substr(0, suffix);
-    os.process_info_list_callback([&](ProcessInfo info) {
-        const std::string_view name(info.name);
-        if (name == targetName) exactProcessInfo = info;
-        else if (name == protectedName) protectedNameMatches.push_back(info);
+    std::vector<WindowsProcessInfo> matchingProcesses;
+    os.process_info_list_callback([&](WindowsProcessInfo info) {
+        if (windowsProcessNameMatches(info.name, Config::TargetProcessName)) matchingProcesses.push_back(std::move(info));
         return true;
     });
-    if (!exactProcessInfo.has_value() && protectedNameMatches.size() == 1) {
-        exactProcessInfo = protectedNameMatches.front();
-        std::cerr << "using unique protected EPROCESS name " << protectedName << " for " << targetName << '\n';
+    std::vector<WindowsProcessInfo> gameProcesses;
+    for (const auto &candidate : matchingProcesses) {
+        const auto foundBase = discoverImageBase(os, candidate, physicalMemory, Dtb::mask(candidate.dtb1), physicalRanges);
+        if (!foundBase) continue;
+        const auto candidateDtb = configureDtb(os, candidate, physicalMemory, *foundBase, physicalRanges);
+        if (!candidateDtb) continue;
+        WindowsProcessInfo corrected = candidate;
+        corrected.dtb1 = *candidateDtb;
+        corrected.dtb2 = Address_INVALID;
+        GuestProcess probe;
+        if (os.process_by_info(corrected, &probe) == 0 && Winshipping::matchesProcessImage(os, candidate, probe, *foundBase, Config::TargetProcessName)) gameProcesses.push_back(candidate);
     }
-    if (!exactProcessInfo.has_value()) {
-        std::cerr << "Windows process " << Config::TargetProcessName << " was not found unambiguously (protected-name matches=" << protectedNameMatches.size() << ")\n";
+    matchingProcesses = std::move(gameProcesses);
+    if (matchingProcesses.size() != 1) {
+        std::cerr << "Windows process " << Config::TargetProcessName << " was not found unambiguously (validated game-process matches=" << matchingProcesses.size() << ")\n";
         return 1;
     }
-    const ProcessInfo processInfo = *exactProcessInfo;
+    const WindowsProcessInfo processInfo = matchingProcesses.front();
 
     std::uint64_t imageBase = Config::ExpectedImageBase;
-    const std::uint64_t maskedDtb = Dtb::maskReported(processInfo.dtb1);
-    const auto discoveredBase = discoverImageBase(os, processInfo, physicalMemory, maskedDtb, *ranges);
+    const std::uint64_t maskedDtb = Dtb::mask(processInfo.dtb1);
+    const auto discoveredBase = discoverImageBase(os, processInfo, physicalMemory, maskedDtb, physicalRanges);
     if (discoveredBase.has_value()) imageBase = *discoveredBase;
 
-    const auto dtb = configureDtb(os, processInfo, physicalMemory, imageBase, *ranges);
+    const auto dtb = configureDtb(os, processInfo, physicalMemory, imageBase, physicalRanges);
     if (!dtb.has_value()) {
-        std::cerr << "no PE-valid DTB candidate produced a valid target PEB module\n";
+        std::cerr << "no PE-valid DTB candidate produced a readable target image\n";
         return 1;
     }
 
-    ProcessInfo correctedInfo{};
+    WindowsProcessInfo correctedInfo{};
     if (os.process_info_by_pid(processInfo.pid, &correctedInfo) != 0) {
         std::cerr << "target process disappeared during DTB recovery\n";
         return 1;
@@ -744,13 +736,14 @@ int main(int argc, char** argv) {
     correctedInfo.dtb1 = *dtb;
     correctedInfo.dtb2 = Address_INVALID;
 
-    ProcessInstance<> process;
+    GuestProcess process;
     if (os.process_by_info(correctedInfo, &process) != 0) {
         std::cerr << "could not create the corrected target process memory view\n";
         return 1;
     }
 
     std::cout << "attached to " << Config::TargetProcessName << " (PID " << correctedInfo.pid << ", base 0x" << std::hex << imageBase << ", DTB 0x" << *dtb << std::dec << ")\n";
+    if (arguments->offsetProbe) return OffsetProbe::run(process, imageBase, std::cout) ? 0 : 1;
     if (arguments->boneProbe) {
         for (int attempt = 0; attempt < 100; ++attempt) {
             const auto snapshot = Unreal::actorPositions(process, imageBase, arguments->ignoreIsABot);
@@ -788,20 +781,47 @@ int main(int argc, char** argv) {
         std::cerr << "could not resolve the local controller to clear rotation input\n";
         return 1;
     }
-    KeyboardBase<> keyboard;
+    GuestKeyboard keyboard;
     if (os.keyboard(&keyboard) != 0) {
         std::cerr << "could not resolve the Windows guest keyboard/mouse-button state\n";
         return 1;
     }
+    GuestCursor cursor;
+    const bool cursorAvailable = arguments->menuEnabled && os.cursor(&cursor) == 0;
+    Winshipping::Ui::ControlMenu menu;
+    Winshipping::Ui::MenuInputState menuInput;
+    const auto persistMenu = [&]() {
+        std::string error;
+        if (!saveMenuSettingsAtomic(menuConfigPath, persistentSettings, error)) std::cerr << "could not save menu settings: " << error << '\n';
+    };
     constexpr int RightMouseButton = 0x02;
     constexpr int LlamaAimKey = 0x55;
     constexpr int GroundItemAimKey = 0x59;
     BoxOverlay boxOverlay;
     std::optional<std::size_t> boxCount;
-    std::signal(SIGPIPE, SIG_IGN);
-    if (arguments->boxes && !boxOverlay.start(arguments->boxRepaintHz)) {
-        std::cerr << "could not start the host BAR1 box renderer\n";
-        return 1;
+    if (arguments->boxes || arguments->menuEnabled) {
+        auto access = std::make_shared<Tu104KernelAccess>();
+        access->nvidiaModule = [&os]() -> std::optional<Tu104KernelModule> {
+            WindowsModuleInfo module{};
+            if (os.module_by_name(ConstBytes("nvlddmkm.sys"), &module) != 0) return std::nullopt;
+            return Tu104KernelModule{module.base, module.size};
+        };
+        access->read = [&os](std::uint64_t address, std::vector<std::uint8_t> &bytes) {
+            return !bytes.empty() && os.read(address, MutableBytes(bytes)) == 0;
+        };
+        access->readList = [&os](const std::vector<Tu104KernelRead> &requests) {
+            std::vector<ReadRequest> reads;
+            reads.reserve(requests.size());
+            for (const auto &request : requests) {
+                if (!request.bytes || !request.size) return false;
+                reads.push_back(ReadRequest{request.address, MutableBytes(request.bytes, request.size)});
+            }
+            return reads.empty() || os.readBatch(MutableReadRequests(reads)) == 0;
+        };
+        if (!boxOverlay.start(std::string(Config::QemuTarget), std::move(access), arguments->displayHead, arguments->noPause)) {
+            std::cerr << "could not start the retained display plane\n";
+            return 1;
+        }
     }
     std::cout << "\x1B[2J\x1B[H";
     std::signal(SIGINT, requestStop);
@@ -816,6 +836,7 @@ int main(int argc, char** argv) {
     auto nextVehicleStateRefresh = start;
     auto nextWeaponStateRefresh = start;
     auto lastActorRefresh = start;
+    auto nextMouseOpenRetry = start;
     std::uint64_t lastWorld = 0;
     enum class SpecialAimMode {
         None,
@@ -824,6 +845,11 @@ int main(int argc, char** argv) {
         GroundItem
     };
     SpecialAimMode specialAimMode = SpecialAimMode::None;
+    AimOutputMode activeAimOutputMode = arguments->aimOutputMode;
+    EvdevMouse evdevMouse;
+    MouseMotion mouseMotion;
+    std::string lastMouseError;
+    bool memoryAimTouched{};
     std::optional<Unreal::ActorSnapshot> snapshot;
     std::optional<Unreal::AimResult> aim;
     std::optional<Unreal::HighlightResult> highlights;
@@ -833,14 +859,47 @@ int main(int argc, char** argv) {
     std::vector<Unreal::PlayerBoxTarget> boxTargets;
     Unreal::BoxProjectionDebug boxProjectionDebug;
     BoxDebugCounters boxDebugCounters;
-    const bool weaponSmoothingConfigured = hasWeaponSmoothing(*arguments);
     while (!stopRequested) {
-        KeyboardStateBase<> keyboardState;
+        GuestKeyboardState keyboardState;
         const bool hasKeyboardState = keyboard.state(&keyboardState) == 0;
-        const bool rightButtonDown = hasKeyboardState ? keyboardState.is_down(RightMouseButton) : keyboard.is_down(RightMouseButton);
-        const bool llamaButtonDown = hasKeyboardState ? keyboardState.is_down(LlamaAimKey) : keyboard.is_down(LlamaAimKey);
-        const bool itemButtonDown = !arguments->itemName.empty() && (hasKeyboardState ? keyboardState.is_down(GroundItemAimKey) : keyboard.is_down(GroundItemAimKey));
         const auto now = std::chrono::steady_clock::now();
+        if (arguments->menuEnabled) {
+            menuInput.down.fill(0);
+            if (hasKeyboardState) {
+                for (unsigned key = 0; key < menuInput.down.size(); ++key) menuInput.down[key] = keyboardState.is_down(static_cast<int>(key)) ? 1 : 0;
+            }
+            menuInput.pointerAvailable = false;
+            GuestCursorPosition pointer{};
+            if (cursorAvailable && cursor.position(&pointer) == 0) {
+                menuInput.pointerX = pointer.x;
+                menuInput.pointerY = pointer.y;
+                menuInput.pointerAvailable = true;
+            }
+            menu.update(menuInput, boxOverlay.viewport().value_or(OverlayViewport{1920, 1080}), now, *arguments, persistentSettings, persistMenu);
+        }
+        if (activeAimOutputMode != arguments->aimOutputMode) {
+            if (specialAimMode == SpecialAimMode::Pawn && snapshot) Unreal::aimAtNearestPawn(process, *snapshot, arguments->smoothing, false, arguments->ignoreTeams);
+            else if (specialAimMode == SpecialAimMode::Llama && snapshot) Unreal::aimAtNearestLlama(process, *snapshot, false);
+            else if (specialAimMode == SpecialAimMode::GroundItem && snapshot) Unreal::aimAtNearestGroundItem(process, *snapshot, groundItems.value_or(Unreal::GroundItemSnapshot{}), false);
+            specialAimMode = SpecialAimMode::None;
+            mouseMotion.reset();
+            activeAimOutputMode = arguments->aimOutputMode;
+        }
+        if (arguments->aimOutputMode == AimOutputMode::Mouse && evdevMouse.path().empty() && now >= nextMouseOpenRetry) {
+            std::string error;
+            if (evdevMouse.openForDomain(std::string(Config::QemuTarget), arguments->mouseEvdev, error)) {
+                std::cerr << "guest mouse input: " << evdevMouse.path() << '\n';
+                lastMouseError.clear();
+            } else {
+                if (error != lastMouseError) std::cerr << "guest mouse input unavailable: " << error << '\n';
+                lastMouseError = error;
+                nextMouseOpenRetry = now + std::chrono::seconds(2);
+            }
+        }
+        const bool featureInputSuppressed = menu.visible();
+        const bool rightButtonDown = !featureInputSuppressed && (hasKeyboardState ? keyboardState.is_down(RightMouseButton) : keyboard.is_down(RightMouseButton));
+        const bool llamaButtonDown = !featureInputSuppressed && (hasKeyboardState ? keyboardState.is_down(LlamaAimKey) : keyboard.is_down(LlamaAimKey));
+        const bool itemButtonDown = !featureInputSuppressed && !arguments->itemName.empty() && (hasKeyboardState ? keyboardState.is_down(GroundItemAimKey) : keyboard.is_down(GroundItemAimKey));
         double pawnSmoothing = effectivePawnSmoothing(*arguments, currentVehicle, currentWeapon);
         bool actorRefreshed = false;
         if (!snapshot.has_value() || now >= nextActorRefresh) {
@@ -858,6 +917,7 @@ int main(int argc, char** argv) {
                     nextVehicleStateRefresh = now;
                     nextWeaponStateRefresh = now;
                     specialAimMode = SpecialAimMode::None;
+                    mouseMotion.reset();
                 }
                 snapshot = std::move(*refreshed);
                 lastWorld = snapshot->world;
@@ -876,6 +936,7 @@ int main(int argc, char** argv) {
                 nextVehicleStateRefresh = now;
                 nextWeaponStateRefresh = now;
                 specialAimMode = SpecialAimMode::None;
+                mouseMotion.reset();
                 }
             }
             nextActorRefresh = now + Config::ActorRefreshInterval;
@@ -896,27 +957,27 @@ int main(int argc, char** argv) {
             }
             nextBoxAnchorRefresh = now + Config::BoxAnchorRefreshInterval;
         }
-        if (arguments->boxes && snapshot.has_value() && now >= nextBoxRefresh) {
-            const auto boxes = Unreal::projectPlayerBoxes(
-                process, *snapshot, boxTargets, Config::BoxScreenWidth,
-                Config::BoxScreenHeight,
-                arguments->debug ? &boxProjectionDebug : nullptr);
-            if (arguments->debug) {
-                ++boxDebugCounters.projectionFrames;
-                if (!boxProjectionDebug.cameraValid)
-                    ++boxDebugCounters.cameraFailures;
-                if (!boxTargets.empty() && boxes.empty())
-                    ++boxDebugCounters.emptyFramesWithTargets;
+        if (boxOverlay.running() && now >= nextBoxRefresh) {
+            const auto viewport = boxOverlay.viewport();
+            if (!viewport) {
+                boxCount.reset();
+                if (!boxOverlay.running()) {
+                    std::cerr << "\nretained display plane stopped unexpectedly\n";
+                    stopRequested = 1;
+                }
+            } else {
+                const std::vector<Unreal::PlayerBox> boxes = arguments->boxes && snapshot.has_value() ? Unreal::projectPlayerBoxes(process, *snapshot, boxTargets, static_cast<std::uint16_t>(viewport->width), static_cast<std::uint16_t>(viewport->height), arguments->debug ? &boxProjectionDebug : nullptr) : std::vector<Unreal::PlayerBox>{};
+                if (arguments->debug && arguments->boxes && snapshot.has_value()) {
+                    ++boxDebugCounters.projectionFrames;
+                    if (!boxProjectionDebug.cameraValid) ++boxDebugCounters.cameraFailures;
+                    if (!boxTargets.empty() && boxes.empty()) ++boxDebugCounters.emptyFramesWithTargets;
+                }
+                if (!boxOverlay.submit(boxes, arguments->menuEnabled ? &menu.frame() : nullptr, arguments->visibleColor, arguments->occludedColor)) {
+                    std::cerr << "\nretained display plane stopped unexpectedly\n";
+                    stopRequested = 1;
+                } else boxCount = boxes.size();
             }
-            if (!boxOverlay.submit(boxes)) {
-                std::cerr << "\nBAR1 box renderer stopped unexpectedly\n";
-                stopRequested = 1;
-            } else boxCount = boxes.size();
             nextBoxRefresh = now + Config::BoxRefreshInterval;
-        } else if (arguments->boxes && !snapshot.has_value() && boxCount.value_or(0) != 0) {
-            boxTargets.clear();
-            if (boxOverlay.submit({})) boxCount = 0;
-            else stopRequested = 1;
         }
 
         if (snapshot.has_value()) {
@@ -924,7 +985,7 @@ int main(int argc, char** argv) {
                 currentVehicle = Unreal::currentVehicle(process, *snapshot);
                 nextVehicleStateRefresh = now + Config::VehicleStateRefreshInterval;
             }
-            if (weaponSmoothingConfigured && now >= nextWeaponStateRefresh) {
+            if (hasWeaponSmoothing(*arguments) && now >= nextWeaponStateRefresh) {
                 currentWeapon = Unreal::currentWeapon(process, *snapshot);
                 nextWeaponStateRefresh = now + Config::WeaponStateRefreshInterval;
             }
@@ -936,23 +997,41 @@ int main(int argc, char** argv) {
             if (actorRefreshed && !arguments->itemName.empty()) groundItems = Unreal::findGroundItems(process, *snapshot, arguments->itemName, arguments->rarity);
 
             SpecialAimMode requestedMode = SpecialAimMode::None;
-            if (!arguments->readOnly && itemButtonDown && groundItems.has_value()) requestedMode = SpecialAimMode::GroundItem;
-            else if (!arguments->readOnly && llamaButtonDown) requestedMode = SpecialAimMode::Llama;
-            else if (!arguments->readOnly && rightButtonDown) requestedMode = SpecialAimMode::Pawn;
+            if (!arguments->readOnly && arguments->groundItemAimEnabled && itemButtonDown && groundItems.has_value()) requestedMode = SpecialAimMode::GroundItem;
+            else if (!arguments->readOnly && arguments->llamaAimEnabled && llamaButtonDown) requestedMode = SpecialAimMode::Llama;
+            else if (!arguments->readOnly && arguments->aimEnabled && rightButtonDown) requestedMode = SpecialAimMode::Pawn;
 
             if (requestedMode != specialAimMode) {
                 if (specialAimMode == SpecialAimMode::Pawn) aim = Unreal::aimAtNearestPawn(process, *snapshot, pawnSmoothing, false, arguments->ignoreTeams);
                 else if (specialAimMode == SpecialAimMode::Llama) aim = Unreal::aimAtNearestLlama(process, *snapshot, false);
                 else if (specialAimMode == SpecialAimMode::GroundItem) aim = Unreal::aimAtNearestGroundItem(process, *snapshot, groundItems.value_or(Unreal::GroundItemSnapshot{}), false);
                 specialAimMode = requestedMode;
+                mouseMotion.reset();
             }
 
-            if (specialAimMode == SpecialAimMode::GroundItem) aim = Unreal::aimAtNearestGroundItem(process, *snapshot, *groundItems, true);
-            else if (specialAimMode == SpecialAimMode::Llama) aim = Unreal::aimAtNearestLlama(process, *snapshot, true);
-            else if (specialAimMode == SpecialAimMode::Pawn) aim = Unreal::aimAtNearestPawn(process, *snapshot, pawnSmoothing, true, arguments->ignoreTeams);
+            const bool writeMemory = arguments->aimOutputMode == AimOutputMode::Memory;
+            if (specialAimMode == SpecialAimMode::GroundItem) aim = Unreal::aimAtNearestGroundItem(process, *snapshot, *groundItems, true, writeMemory);
+            else if (specialAimMode == SpecialAimMode::Llama) aim = Unreal::aimAtNearestLlama(process, *snapshot, true, writeMemory);
+            else if (specialAimMode == SpecialAimMode::Pawn) aim = Unreal::aimAtNearestPawn(process, *snapshot, pawnSmoothing, true, arguments->ignoreTeams, writeMemory);
             else if (!aim.has_value() || aim->activationDown) {
                 aim = Unreal::AimResult{false, true, snapshot->localPawn, 0, snapshot->localTeam, 0xFF, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
             }
+            if (specialAimMode != SpecialAimMode::None && writeMemory) memoryAimTouched = true;
+            if (specialAimMode != SpecialAimMode::None && !writeMemory && aim && aim->target && aim->activationDown) {
+                if (evdevMouse.path().empty()) {
+                    aim->inputApplied = false;
+                    mouseMotion.reset();
+                } else {
+                    const MouseCounts counts = mouseMotion.step(aim->outputPitch, aim->outputYaw, arguments->mouseDegreesPerCount);
+                    std::string error;
+                    aim->inputApplied = evdevMouse.sendRelative(counts.x, counts.y, error);
+                    if (!aim->inputApplied) {
+                        mouseMotion.reset();
+                        if (error != lastMouseError) std::cerr << "guest mouse input failed: " << error << '\n';
+                        lastMouseError = error;
+                    } else lastMouseError.clear();
+                }
+            } else if (!writeMemory) mouseMotion.reset();
         }
 
         if (arguments->debug && snapshot.has_value() && now >= nextBoxDebug) {
@@ -970,11 +1049,11 @@ int main(int argc, char** argv) {
         }
         auto loopInterval = std::chrono::duration_cast<std::chrono::microseconds>(
             specialAimMode == SpecialAimMode::None ? Config::IdleLoopInterval : Config::ActiveLoopInterval);
-        if (arguments->boxes) loopInterval = std::min(loopInterval, Config::BoxRefreshInterval);
+        if (boxOverlay.running()) loopInterval = std::min(loopInterval, Config::BoxRefreshInterval);
         std::this_thread::sleep_for(loopInterval);
     }
-    if (!arguments->readOnly && lastWorld != 0) Unreal::clearAimOffsets(process, lastWorld);
-    if (!arguments->readOnly && arguments->chams) {
+    if (!arguments->readOnly && memoryAimTouched && lastWorld != 0) Unreal::clearAimOffsets(process, lastWorld);
+    if (!arguments->readOnly) {
         const Unreal::HighlightResult restored = Unreal::restorePlayerHighlights(process);
         std::cout << "\nrestored player highlights=" << restored.restored << " failed=" << restored.failed << '\n';
     }

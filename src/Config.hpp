@@ -7,14 +7,11 @@
 
 namespace Config {
 
-inline constexpr std::uint16_t BoxScreenWidth = 2560;
-inline constexpr std::uint16_t BoxScreenHeight = 1440;
-inline constexpr std::uint32_t DefaultBoxRepaintHz = 2000;
 
 // Fill this in with the Windows executable name before running the program.
 inline constexpr std::string_view TargetProcessName = "FortniteClient-Win64-Shipping.exe";
 
-inline constexpr std::string_view QemuTarget = "win11";
+inline constexpr std::string_view QemuTarget = "win-gaming";
 inline constexpr std::chrono::milliseconds DisplayInterval{200};
 inline constexpr std::chrono::milliseconds ActorRefreshInterval{16};
 inline constexpr std::chrono::milliseconds BoxAnchorRefreshInterval{4};
@@ -32,7 +29,7 @@ inline constexpr std::chrono::seconds LlamaDiscoveryRefreshInterval{10};
 inline constexpr std::chrono::seconds LlamaDiscoveryRetryInterval{1};
 inline constexpr std::size_t GroundItemProbeBudget = 32;
 inline constexpr std::size_t ExpectedLlamaCount = 3;
-inline constexpr double DefaultSmoothing = 11.0;
+inline constexpr double DefaultSmoothing = 34.0;
 inline constexpr double HeadAimMaximumDistance = 5000.0;
 inline constexpr double MaximumAimAngle = 30.0;
 inline constexpr double LlamaAimSmoothing = 1.0;

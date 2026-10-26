@@ -1,6 +1,6 @@
 #pragma once
 
-#include "memflow.hpp"
+#include "memory/NativeMemory.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -47,7 +47,7 @@ struct ActorSnapshot {
 
 struct AimResult {
     bool activationDown;
-    bool wroteAngles;
+    bool inputApplied;
     std::uint64_t localPawn;
     std::uint64_t target;
     std::uint8_t localTeam;
@@ -204,21 +204,22 @@ struct BoneSnapshot {
     std::vector<BonePosition> positions;
 };
 
-std::optional<ActorSnapshot> actorPositions(ProcessInstance<>& memory, std::uint64_t imageBase, bool ignoreIsABot = false);
-std::optional<AimResult> aimAtNearestPawn(ProcessInstance<>& memory, const ActorSnapshot& snapshot, double smoothing, bool activationDown, bool ignoreTeams = false);
-std::optional<AimResult> aimAtNearestLlama(ProcessInstance<>& memory, const ActorSnapshot& snapshot, bool activationDown);
-GroundItemSnapshot findGroundItems(ProcessInstance<>& memory, const ActorSnapshot& snapshot, std::string_view itemName, std::optional<ItemRarity> rarity);
-std::optional<std::uint64_t> currentVehicle(ProcessInstance<>& memory, const ActorSnapshot& snapshot);
-std::optional<WeaponSnapshot> currentWeapon(ProcessInstance<>& memory, const ActorSnapshot& snapshot);
+bool probeGameWorld(GuestProcess& memory, std::uint64_t imageBase);
+std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t imageBase, bool ignoreIsABot = false);
+std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnapshot& snapshot, double smoothing, bool activationDown, bool ignoreTeams = false, bool writeMemory = true);
+std::optional<AimResult> aimAtNearestLlama(GuestProcess& memory, const ActorSnapshot& snapshot, bool activationDown, bool writeMemory = true);
+GroundItemSnapshot findGroundItems(GuestProcess& memory, const ActorSnapshot& snapshot, std::string_view itemName, std::optional<ItemRarity> rarity);
+std::optional<std::uint64_t> currentVehicle(GuestProcess& memory, const ActorSnapshot& snapshot);
+std::optional<WeaponSnapshot> currentWeapon(GuestProcess& memory, const ActorSnapshot& snapshot);
 std::string_view weaponCategoryName(WeaponCategory category);
-std::optional<AimResult> aimAtNearestGroundItem(ProcessInstance<>& memory, const ActorSnapshot& snapshot, const GroundItemSnapshot& items, bool activationDown);
-HighlightResult updatePlayerHighlights(ProcessInstance<>& memory, const ActorSnapshot& snapshot, bool enabled, bool ignoreTeams = false);
-HighlightResult restorePlayerHighlights(ProcessInstance<>& memory);
-std::vector<PlayerBoxTarget> playerBoxTargets(ProcessInstance<>& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& previousTargets, bool ignoreTeams = false);
-bool refreshPlayerBoxTargets(ProcessInstance<>& memory, std::vector<PlayerBoxTarget>& targets, double worldSeconds);
-std::vector<PlayerBox> projectPlayerBoxes(ProcessInstance<>& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& targets, std::uint16_t screenWidth, std::uint16_t screenHeight, BoxProjectionDebug* debug = nullptr);
+std::optional<AimResult> aimAtNearestGroundItem(GuestProcess& memory, const ActorSnapshot& snapshot, const GroundItemSnapshot& items, bool activationDown, bool writeMemory = true);
+HighlightResult updatePlayerHighlights(GuestProcess& memory, const ActorSnapshot& snapshot, bool enabled, bool ignoreTeams = false);
+HighlightResult restorePlayerHighlights(GuestProcess& memory);
+std::vector<PlayerBoxTarget> playerBoxTargets(GuestProcess& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& previousTargets, bool ignoreTeams = false);
+bool refreshPlayerBoxTargets(GuestProcess& memory, std::vector<PlayerBoxTarget>& targets, double worldSeconds);
+std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& targets, std::uint16_t screenWidth, std::uint16_t screenHeight, BoxProjectionDebug* debug = nullptr);
 std::string_view boxProjectionFailureName(BoxProjectionFailure failure);
-bool clearAimOffsets(ProcessInstance<>& memory, std::uint64_t world);
-std::vector<BoneSnapshot> probeBones(ProcessInstance<>& memory, const ActorSnapshot& snapshot);
+bool clearAimOffsets(GuestProcess& memory, std::uint64_t world);
+std::vector<BoneSnapshot> probeBones(GuestProcess& memory, const ActorSnapshot& snapshot);
 
 }
