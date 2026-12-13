@@ -1,9 +1,9 @@
 #pragma once
 
-#include "platform/linux/call/CallWorker.hpp"
+#include "platform/linux/call/ReflectedCallClient.hpp"
 
 #include <cstdint>
-#include <optional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,19 +16,34 @@ struct CallContext {
     std::uint64_t world{};
 };
 
+struct CallRequest {
+    std::uint64_t object{};
+    std::uint64_t objectSlot{};
+    std::string ownerName;
+    std::string functionName;
+    std::vector<std::uint8_t> parameters;
+    std::uint32_t timeoutMs{2000};
+};
+
+struct CallResponse {
+    bool success{};
+    std::string error;
+    ReflectedCallResult result;
+};
+
 class CallBridge {
   public:
-    explicit CallBridge(CallExecutor executor);
+    CallBridge();
+    CallBridge(const CallBridge&) = delete;
+    CallBridge& operator=(const CallBridge&) = delete;
+    ~CallBridge();
 
     void setContext(CallContext context);
-    bool submit(std::uint64_t object, std::uint64_t objectSlot, std::string ownerName, std::string functionName, std::vector<std::uint8_t> parameters, std::uint64_t& sequence, std::string& error);
-    std::optional<CallResponse> takeCompleted();
-    bool ready() const;
-    bool busy() const;
+    CallResponse Execute(const CallRequest& request);
 
   private:
-    CallContext context_;
-    CallWorker worker_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 }

@@ -1,6 +1,5 @@
 #include "platform/linux/Offsets.hpp"
 #include "platform/linux/call/CallBridge.hpp"
-#include "platform/linux/call/CallExecution.hpp"
 #include "platform/linux/call/CallPreflight.hpp"
 #include "platform/linux/call/CallProtocol.h"
 #include "platform/linux/call/ReflectedFunctionResolver.hpp"
@@ -15,7 +14,6 @@
 #include <limits>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -69,12 +67,13 @@ void printHex(const std::vector<std::uint8_t>& bytes) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3 || argc > 5) { std::cerr << "usage: " << argv[0] << " PID BASE [EXPECTED_WORLD] [EXPECTED_CONTROLLER]\n"; return 2; }
+    if (argc < 3 || argc > 6) { std::cerr << "usage: " << argv[0] << " PID BASE [EXPECTED_WORLD] [EXPECTED_CONTROLLER] [COUNT]\n"; return 2; }
     std::uint64_t pidValue{};
     std::uint64_t imageBase{};
     std::uint64_t expectedWorld{};
     std::uint64_t expectedController{};
-    if (!number(argv[1], pidValue) || !number(argv[2], imageBase) || (argc >= 4 && !number(argv[3], expectedWorld)) || (argc == 5 && !number(argv[4], expectedController)) || !pidValue || pidValue > static_cast<std::uint64_t>(std::numeric_limits<pid_t>::max())) { std::cerr << "invalid PID or address\n"; return 2; }
+    std::uint64_t count{1};
+    if (!number(argv[1], pidValue) || !number(argv[2], imageBase) || (argc >= 4 && !number(argv[3], expectedWorld)) || (argc >= 5 && !number(argv[4], expectedController)) || (argc == 6 && !number(argv[5], count)) || !pidValue || pidValue > static_cast<std::uint64_t>(std::numeric_limits<pid_t>::max()) || !count || count > 100) { std::cerr << "invalid PID, address, or count\n"; return 2; }
     const auto pid = static_cast<pid_t>(pidValue);
     std::string error;
     auto memory = LinuxDirectMemory::attach(pid, error);
@@ -97,21 +96,23 @@ int main(int argc, char** argv) {
     if (!Winshipping::Linux::Call::preflightReflectedCall(*memory, taskContext, request, plan, error) || plan.controller != controller || plan.world != world) { std::cerr << "preflight: " << error << '\n'; return 1; }
     std::cout << "preflight pid=" << pid << " world=0x" << std::hex << world << " controller=0x" << controller << " function=0x" << request.function << std::dec << '\n';
     memory.reset();
-    CallBridge bridge(Winshipping::Linux::Call::makeExternalCallExecutor());
+    CallBridge bridge;
     bridge.setContext({pid, processStartTime, imageBase, world});
-    std::uint64_t sequence{};
-    const auto callStart = std::chrono::steady_clock::now();
-    if (!bridge.submit(controller, 0, "Actor", "GetVelocity", std::vector<std::uint8_t>(24), sequence, error)) { std::cerr << "submit: " << error << '\n'; return 1; }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    std::optional<Winshipping::Linux::Call::CallResponse> response;
-    while (std::chrono::steady_clock::now() < deadline && !(response = bridge.takeCompleted())) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    if (!response) { std::cerr << "worker response timed out\n"; return 1; }
-    if (response->sequence != sequence || !response->success || response->result.stage != WS_CALL_DONE || response->result.driverStatus || response->result.parameters.size() != 24) { std::cerr << "worker call failed: " << response->error << " stage=" << response->result.stage << " status=" << response->result.driverStatus << '\n'; return 1; }
-    const auto callWallNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - callStart).count();
-    const auto& result = response->result;
-    std::cout << "worker sequence=" << sequence << " stage=" << result.stage << " status=" << result.driverStatus << " call_wall_ns=" << callWallNs << " ioctl_wall_ns=" << result.ioctlWallNs;
-    if (result.completedNs > result.entryHitNs) std::cout << " full_pause_ns=" << result.completedNs - result.entryHitNs;
-    std::cout << " output_hex=";
-    printHex(result.parameters);
+    Winshipping::Linux::Call::CallRequest call{};
+    call.object = controller;
+    call.ownerName = "Actor";
+    call.functionName = "GetVelocity";
+    call.parameters.resize(24);
+    for (std::uint64_t index = 0; index < count; ++index) {
+        const auto callStart = std::chrono::steady_clock::now();
+        auto response = bridge.Execute(call);
+        if (!response.success || response.result.stage != WS_CALL_DONE || response.result.driverStatus || response.result.parameters.size() != 24) { std::cerr << "call failed at " << index << ": " << response.error << " stage=" << response.result.stage << " status=" << response.result.driverStatus << '\n'; return 1; }
+        const auto callWallNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - callStart).count();
+        const auto& result = response.result;
+        std::cout << "stage=" << result.stage << " status=" << result.driverStatus << " call_wall_ns=" << callWallNs << " ioctl_wall_ns=" << result.ioctlWallNs;
+        if (result.completedNs > result.entryHitNs) std::cout << " full_pause_ns=" << result.completedNs - result.entryHitNs;
+        std::cout << " output_hex=";
+        printHex(result.parameters);
+    }
     return 0;
 }
