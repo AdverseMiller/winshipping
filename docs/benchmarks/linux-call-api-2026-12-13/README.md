@@ -14,3 +14,17 @@ The host time is `call_wall_ns - ioctl_wall_ns` for each call. Statistics exclud
 The [worker log](before.log) and [direct log](after.log) contain the raw timings. [worker-benchmark.cpp](worker-benchmark.cpp) is the baseline probe with its original call body repeated 30 times; it was compiled against the baseline `CallBridge`, `CallWorker`, and `CallExecution` sources from commit `97578df`. The direct run used `build/linux-call-benchmark 4155962 0x140000000 0 0 30`. The driver module was unloaded after each run, and the game and existing monitor remained alive.
 
 This is a short background-game comparison. It does not measure foreground frame times, long-run CPU load, or calls to functions with side effects. The bridge is currently unused by product features; calling synchronous `Execute` from a render or refresh loop would make that loop wait for the next Tick.
+
+## Ioctl breakdown
+
+After the API was changed to four required positional arguments, another 30 repeated calls used the same getter and target. The raw [timing log](ioctl-breakdown.log) records the host and driver timestamps. The figures below exclude the first call and are medians:
+
+| Interval | Median |
+| --- | ---: |
+| Whole ioctl | 33.300 ms |
+| Armed breakpoint to Tick entry | 33.289 ms |
+| Tick entry to register redirect | 2.325 µs |
+| Register redirect to restoration | 1.784 µs |
+| Estimated ioctl setup and cleanup outside the armed interval | 9.037 µs |
+
+The setup and cleanup figure is the measured ioctl wall time minus the driver's armed-to-completed interval, so it is an estimate across two clocks. The next-Tick wait accounts for nearly all ioctl latency in this background 30 FPS run. Reusing or removing a few microseconds of driver setup would barely change total latency; a more frequent verified game-thread safe point would be needed for a material reduction.

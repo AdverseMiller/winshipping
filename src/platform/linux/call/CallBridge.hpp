@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Winshipping::Linux::Call {
@@ -14,15 +15,6 @@ struct CallContext {
     std::uint64_t processStartTime{};
     std::uint64_t imageBase{};
     std::uint64_t world{};
-};
-
-struct CallRequest {
-    std::uint64_t object{};
-    std::uint64_t objectSlot{};
-    std::string ownerName;
-    std::string functionName;
-    std::vector<std::uint8_t> parameters;
-    std::uint32_t timeoutMs{2000};
 };
 
 struct CallResponse {
@@ -39,7 +31,7 @@ class CallBridge {
     ~CallBridge();
 
     void setContext(CallContext context);
-    CallResponse Execute(const CallRequest& request);
+    CallResponse Execute(std::uint64_t object, std::string_view ownerName, std::string_view functionName, const std::vector<std::uint8_t>& parameters, std::uint64_t objectSlot = 0, std::uint32_t timeoutMs = 2000);
 
   private:
     struct Impl;

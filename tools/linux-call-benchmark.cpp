@@ -98,18 +98,18 @@ int main(int argc, char** argv) {
     memory.reset();
     CallBridge bridge;
     bridge.setContext({pid, processStartTime, imageBase, world});
-    Winshipping::Linux::Call::CallRequest call{};
-    call.object = controller;
-    call.ownerName = "Actor";
-    call.functionName = "GetVelocity";
-    call.parameters.resize(24);
+    const std::vector<std::uint8_t> parameters(24);
     for (std::uint64_t index = 0; index < count; ++index) {
         const auto callStart = std::chrono::steady_clock::now();
-        auto response = bridge.Execute(call);
+        auto response = bridge.Execute(controller, "Actor", "GetVelocity", parameters);
         if (!response.success || response.result.stage != WS_CALL_DONE || response.result.driverStatus || response.result.parameters.size() != 24) { std::cerr << "call failed at " << index << ": " << response.error << " stage=" << response.result.stage << " status=" << response.result.driverStatus << '\n'; return 1; }
         const auto callWallNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - callStart).count();
         const auto& result = response.result;
-        std::cout << "stage=" << result.stage << " status=" << result.driverStatus << " call_wall_ns=" << callWallNs << " ioctl_wall_ns=" << result.ioctlWallNs;
+        std::cout << "stage=" << result.stage << " status=" << result.driverStatus << " call_wall_ns=" << callWallNs << " ioctl_wall_ns=" << result.ioctlWallNs << " identity_ns=" << result.contextNs << " preflight_ns=" << result.preflightNs;
+        if (result.entryHitNs > result.armedNs) std::cout << " wait_for_tick_ns=" << result.entryHitNs - result.armedNs;
+        if (result.injectedNs > result.entryHitNs) std::cout << " entry_setup_ns=" << result.injectedNs - result.entryHitNs;
+        if (result.completedNs > result.injectedNs) std::cout << " execution_restore_ns=" << result.completedNs - result.injectedNs;
+        if (result.completedNs > result.armedNs && result.ioctlWallNs > result.completedNs - result.armedNs) std::cout << " ioctl_setup_cleanup_ns=" << result.ioctlWallNs - (result.completedNs - result.armedNs);
         if (result.completedNs > result.entryHitNs) std::cout << " full_pause_ns=" << result.completedNs - result.entryHitNs;
         std::cout << " output_hex=";
         printHex(result.parameters);
