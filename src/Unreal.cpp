@@ -1,15 +1,29 @@
 #include "Unreal.hpp"
+#include "math/Finite.hpp"
+#include "aim/AimBonePolicy.hpp"
+#include "aim/AimFov.hpp"
+#include "bones/BoneProfile.hpp"
+#include "items/AmmoPickup.hpp"
+#include "items/ItemBlacklist.hpp"
+#include "items/ItemKeywordWhitelist.hpp"
+#include "items/ItemTracerProjection.hpp"
+#include "items/ItemRarityFilter.hpp"
+#include "items/InventoryFilter.hpp"
+#include "overlay/Projection.hpp"
+#include "world/WorldObjectPolicy.hpp"
+#include "items/PickupClassFilter.hpp"
+#include "items/WeaponDefinitionClassifier.hpp"
 
 #include "Config.hpp"
 #include "Offsets.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -28,17 +42,12 @@ struct RemoteArray {
     std::int32_t capacity;
 };
 
-struct Vector3 {
-    double x;
-    double y;
-    double z;
-};
-
-struct Rotator {
-    double pitch;
-    double yaw;
-    double roll;
-};
+using Vector3 = Winshipping::Overlay::Vector3;
+using Rotator = Winshipping::Overlay::Rotator;
+using CameraView = Winshipping::Overlay::CameraView;
+using CameraRelativePoint = Winshipping::Overlay::CameraRelativePoint;
+using Winshipping::Overlay::cameraRelativePoint;
+using Winshipping::Overlay::worldToScreen;
 
 struct Quaternion {
     double x;
@@ -60,62 +69,17 @@ struct ResolvedBone {
     int index;
 };
 
-struct CachedAimBones {
-    int head = -1;
-    int torso = -1;
-};
-
-struct LlamaAimTarget {
-    std::uint64_t actor;
-    Vector3 position;
-};
-
-struct ProtectedSlotStorage {
-    std::array<std::uint8_t, 0x68> bytes{};
-};
-
-struct HighlightingData {
-    std::uint8_t flags;
-    std::uint8_t localPlayerStencil;
-    std::uint8_t friendlyStencil;
-    std::uint8_t enemyStencil;
-    std::array<std::uint8_t, 4> padding;
-};
-
-struct CachedHighlight {
-    std::uint64_t component;
-    std::uint8_t originalComponentFlags;
-    std::uint8_t appliedComponentFlags;
-    HighlightingData original;
-    HighlightingData applied;
-    std::uint64_t mesh;
-    std::uint8_t originalMeshFlags;
-    std::uint8_t appliedMeshFlags;
-    std::int32_t originalMeshStencil;
-};
-
-struct CameraView {
-    Vector3 location;
-    Rotator rotation;
-    double fov{std::numeric_limits<double>::quiet_NaN()};
-};
-
 static_assert(sizeof(Transform) == 0x60);
-static_assert(sizeof(HighlightingData) == 8);
+static_assert(offsetof(Transform, translation) == 0x20);
 
-constexpr std::uint8_t ShouldHighlightMask = 1U << 0;
-constexpr std::uint8_t CustomDepthEnabledMask = 1U << 0;
-constexpr std::uint8_t RenderCustomDepthMask = 1U << 2;
-constexpr std::uint8_t PlayerHighlightStencil = 12;
-std::unordered_map<std::uint64_t, CachedHighlight> cachedHighlights;
-std::uint64_t cachedHighlightComponentClass = 0;
+std::atomic<std::uint64_t> sessionEpoch{1};
 
 bool plausiblePointer(std::uint64_t address) {
     return address >= 0x10000 && address <= 0x00007FFFFFFFFFFF && (address & 0x7) == 0;
 }
 
 template <typename T>
-std::optional<T> read(GuestProcess& memory, std::uint64_t address) {
+std::optional<T> read(ProcessMemory& memory, std::uint64_t address) {
     T value{};
     auto* bytes = reinterpret_cast<std::uint8_t*>(&value);
     if (memory.read(address, MutableBytes(reinterpret_cast<char*>(bytes), sizeof(T))) != 0) return std::nullopt;
@@ -123,7 +87,7 @@ std::optional<T> read(GuestProcess& memory, std::uint64_t address) {
 }
 
 template <typename T>
-bool write(GuestProcess& memory, std::uint64_t address, const T& value) {
+bool write(ProcessMemory& memory, std::uint64_t address, const T& value) {
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
     return memory.write(address, ConstBytes(reinterpret_cast<const char*>(bytes), sizeof(T))) == 0;
 }
@@ -134,8 +98,25 @@ void addRead(std::vector<ReadRequest>& reads, std::uint64_t address, T& value) {
     reads.push_back(ReadRequest{address, MutableBytes(reinterpret_cast<char*>(bytes), sizeof(T))});
 }
 
-bool runReads(GuestProcess& memory, std::vector<ReadRequest>& reads) {
+bool runReads(ProcessMemory& memory, std::vector<ReadRequest>& reads) {
     return reads.empty() || memory.readBatch(MutableReadRequests(reads)) == 0;
+}
+
+std::unordered_set<std::uint64_t> failedReads(ProcessMemory& memory, std::vector<ReadRequest>& reads) {
+    if (runReads(memory, reads)) return {};
+    std::unordered_set<std::uint64_t> failed;
+    const auto recover = [&](const auto& self, std::size_t begin, std::size_t end) -> void {
+        if (memory.readBatch(MutableReadRequests(reads.data() + begin, end - begin)) == 0) return;
+        if (end - begin == 1) {
+            failed.insert(reads[begin].address);
+            return;
+        }
+        const std::size_t middle = begin + (end - begin) / 2;
+        self(self, begin, middle);
+        self(self, middle, end);
+    };
+    recover(recover, 0, reads.size());
+    return failed;
 }
 
 std::string lowercaseAscii(std::string_view value) {
@@ -164,7 +145,7 @@ bool appendUtf8(std::string& output, std::uint32_t codePoint) {
     return true;
 }
 
-std::optional<std::string> readTextData(GuestProcess& memory, std::uint64_t textData, std::uint64_t stringOffset, std::uint64_t lengthOffset) {
+std::optional<std::string> readTextData(ProcessMemory& memory, std::uint64_t textData, std::uint64_t stringOffset, std::uint64_t lengthOffset) {
     const auto stringAddress = read<std::uint64_t>(memory, textData + stringOffset);
     const auto length = read<std::int32_t>(memory, textData + lengthOffset);
     if (!stringAddress.has_value() || !plausiblePointer(*stringAddress) || !length.has_value() || *length < 1 || *length > 256) return std::nullopt;
@@ -191,7 +172,7 @@ std::optional<std::string> readTextData(GuestProcess& memory, std::uint64_t text
     return result;
 }
 
-std::optional<std::string> readItemName(GuestProcess& memory, std::uint64_t definition) {
+std::optional<std::string> readItemName(ProcessMemory& memory, std::uint64_t definition) {
     const auto textData = read<std::uint64_t>(memory, definition + Offsets::ItemDefinitionItemName);
     if (!textData.has_value() || !plausiblePointer(*textData)) return std::nullopt;
     const auto sdkLayout = readTextData(memory, *textData, Offsets::TextDataSdkString, Offsets::TextDataSdkLength);
@@ -224,20 +205,20 @@ double normalizedAngle(double angle) {
     return std::remainder(angle, 360.0);
 }
 
-std::optional<double> resolveControllerFov(GuestProcess& memory, std::uint64_t controller) {
+std::optional<double> resolveControllerFov(ProcessMemory& memory, std::uint64_t controller) {
     if (!plausiblePointer(controller)) return std::nullopt;
-    const auto scale = read<float>(memory, controller + Offsets::CameraFov);
-    if (!scale.has_value() || !std::isfinite(*scale) || *scale < 0.25F || *scale > 4.0F) return std::nullopt;
-
-    // Fortnite stores LocalPlayerCachedLODDistanceFactor here and derives the
-    // horizontal angle by multiplying it by 90.  The live default value
-    // 0.888889 therefore resolves to the game's normal 80-degree field of view.
-    const double fov = static_cast<double>(*scale) * 90.0;
-    if (!std::isfinite(fov) || fov < 20.0 || fov > 170.0) return std::nullopt;
+    const auto factor = read<float>(memory, controller + Offsets::PlayerControllerCameraLodFactor);
+    const auto manager = read<std::uint64_t>(memory, controller + Offsets::PlayerControllerCameraManager);
+    if (!factor || !Winshipping::Math::isFinite(*factor) || *factor < 0.25F || *factor > 4.0F || !manager || !plausiblePointer(*manager)) return std::nullopt;
+    const auto defaultFov = read<float>(memory, *manager + Offsets::PlayerCameraManagerDefaultFov);
+    if (!defaultFov || !Winshipping::Math::isFinite(*defaultFov) || *defaultFov < 20.0F || *defaultFov > 170.0F) return std::nullopt;
+    // The controller caches current POV FOV divided by the manager's DefaultFOV.
+    const double fov = static_cast<double>(*factor) * static_cast<double>(*defaultFov);
+    if (!Winshipping::Math::isFinite(fov) || fov < 20.0 || fov > 170.0) return std::nullopt;
     return fov;
 }
 
-std::optional<double> resolveCameraFov(GuestProcess& memory, std::uint64_t manager, const Vector3& decodedLocation, const Rotator& decodedRotation) {
+std::optional<double> resolveCameraFov(ProcessMemory& memory, std::uint64_t manager, const Vector3& decodedLocation, const Rotator& decodedRotation) {
     if (!plausiblePointer(manager)) return std::nullopt;
     struct FovLayout {
         std::uint64_t locationOffset{};
@@ -247,15 +228,21 @@ std::optional<double> resolveCameraFov(GuestProcess& memory, std::uint64_t manag
     };
     static std::uint64_t cachedManager = 0;
     static FovLayout cached{};
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        cachedManager = 0;
+        cached = {};
+        cachedEpoch = sessionEpoch;
+    }
     const auto validate = [&](const FovLayout& layout) -> std::optional<double> {
         const auto location = read<Vector3>(memory, manager + layout.locationOffset);
         const auto rotation = read<Rotator>(memory, manager + layout.locationOffset + layout.rotationDelta);
         const auto fov = read<float>(memory, manager + layout.locationOffset + layout.fovDelta);
-        if (!location.has_value() || !rotation.has_value() || !fov.has_value() || !std::isfinite(*fov) || *fov < 20.0F || *fov > 170.0F) return std::nullopt;
+        if (!location.has_value() || !rotation.has_value() || !fov.has_value() || !Winshipping::Math::isFinite(*fov) || *fov < 20.0F || *fov > 170.0F) return std::nullopt;
         const double locationError = std::hypot(std::hypot(location->x - decodedLocation.x, location->y - decodedLocation.y), location->z - decodedLocation.z);
         const double pitchError = std::abs(normalizedAngle(rotation->pitch - decodedRotation.pitch));
         const double yawError = std::abs(normalizedAngle(rotation->yaw - decodedRotation.yaw));
-        if (!std::isfinite(locationError) || locationError > 2.0 || pitchError > 1.0 || yawError > 1.0) return std::nullopt;
+        if (!Winshipping::Math::isFinite(locationError) || locationError > 2.0 || pitchError > 1.0 || yawError > 1.0) return std::nullopt;
         return *fov;
     };
     if (cachedManager == manager && cached.locationOffset != 0) {
@@ -269,11 +256,11 @@ std::optional<double> resolveCameraFov(GuestProcess& memory, std::uint64_t manag
         const auto location = read<Vector3>(memory, manager + locationOffset);
         if (!location.has_value()) continue;
         const double locationError = std::hypot(std::hypot(location->x - decodedLocation.x, location->y - decodedLocation.y), location->z - decodedLocation.z);
-        if (!std::isfinite(locationError) || locationError > 2.0) continue;
+        if (!Winshipping::Math::isFinite(locationError) || locationError > 2.0) continue;
         for (const auto [rotationDelta, fovDelta] : {std::pair<std::uint64_t, std::uint64_t>{0x18, 0x30}, {0x28, 0x50}}) {
             const auto rotation = read<Rotator>(memory, manager + locationOffset + rotationDelta);
             const auto fov = read<float>(memory, manager + locationOffset + fovDelta);
-            if (!rotation.has_value() || !fov.has_value() || !std::isfinite(*fov) || *fov < 20.0F || *fov > 170.0F) continue;
+            if (!rotation.has_value() || !fov.has_value() || !Winshipping::Math::isFinite(*fov) || *fov < 20.0F || *fov > 170.0F) continue;
             const double pitchError = std::abs(normalizedAngle(rotation->pitch - decodedRotation.pitch));
             const double yawError = std::abs(normalizedAngle(rotation->yaw - decodedRotation.yaw));
             if (pitchError > 1.0 || yawError > 1.0) continue;
@@ -288,25 +275,25 @@ std::optional<double> resolveCameraFov(GuestProcess& memory, std::uint64_t manag
     return value;
 }
 
-void printFovCandidates(GuestProcess& memory, std::string_view label, std::uint64_t base, std::uint64_t size) {
+void printFovCandidates(ProcessMemory& memory, std::string_view label, std::uint64_t base, std::uint64_t size) {
     if (!plausiblePointer(base)) return;
     std::cerr << "box FOV candidates " << label << " base=0x" << std::hex << base << std::dec << ':';
     std::size_t printed = 0;
     for (std::uint64_t offset = 0; offset + sizeof(float) <= size && printed < 80; offset += 4) {
         const auto value = read<float>(memory, base + offset);
-        if (!value.has_value() || !std::isfinite(*value) || *value < 20.0F || *value > 170.0F) continue;
+        if (!value.has_value() || !Winshipping::Math::isFinite(*value) || *value < 20.0F || *value > 170.0F) continue;
         std::cerr << " +0x" << std::hex << offset << std::dec << "=" << *value;
         ++printed;
     }
     std::cerr << '\n';
 }
 
-void printCameraValueCandidates(GuestProcess& memory, std::uint64_t base, const Vector3& location, const Rotator& rotation) {
+void printCameraValueCandidates(ProcessMemory& memory, std::uint64_t base, const Vector3& location, const Rotator& rotation) {
     if (!plausiblePointer(base)) return;
     std::cerr << "box camera-value candidates:";
     for (std::uint64_t offset = 0; offset + sizeof(double) <= 0x3000; offset += 8) {
         const auto value = read<double>(memory, base + offset);
-        if (!value.has_value() || !std::isfinite(*value)) continue;
+        if (!value.has_value() || !Winshipping::Math::isFinite(*value)) continue;
         const char* label = nullptr;
         if (std::abs(*value - location.x) < 2.0) label = "lx";
         else if (std::abs(*value - location.y) < 2.0) label = "ly";
@@ -323,24 +310,24 @@ std::optional<Rotator> lookAt(const Vector3& origin, const Vector3& target) {
     const double dy = target.y - origin.y;
     const double dz = target.z - origin.z;
     const double horizontal = std::hypot(dx, dy);
-    if (!std::isfinite(horizontal) || horizontal < 0.001) return std::nullopt;
+    if (!Winshipping::Math::isFinite(horizontal) || horizontal < 0.001) return std::nullopt;
 
     constexpr double radiansToDegrees = 57.295779513082320876;
     const Rotator result{std::atan2(dz, horizontal) * radiansToDegrees, std::atan2(dy, dx) * radiansToDegrees, 0.0};
-    if (!std::isfinite(result.pitch) || !std::isfinite(result.yaw)) return std::nullopt;
+    if (!Winshipping::Math::isFinite(result.pitch) || !Winshipping::Math::isFinite(result.yaw)) return std::nullopt;
     return result;
 }
 
-std::optional<CameraView> readCamera(GuestProcess& memory, const Unreal::ActorSnapshot& snapshot) {
+std::optional<CameraView> readCamera(ProcessMemory& memory, const Unreal::ActorSnapshot& snapshot) {
     static bool cameraDiagnosticPrinted = false;
     std::uint64_t cameraManagerAddress = 0;
-    double cameraFov = resolveControllerFov(memory, snapshot.localController).value_or(std::numeric_limits<double>::quiet_NaN());
+    double cameraFov = resolveControllerFov(memory, snapshot.localController).value_or(0.0);
     if (plausiblePointer(snapshot.localController)) {
         const auto manager = read<std::uint64_t>(memory, snapshot.localController + Offsets::PlayerControllerCameraManager);
         if (manager.has_value() && plausiblePointer(*manager)) {
             cameraManagerAddress = *manager;
             const auto fov = read<float>(memory, cameraManagerAddress + Offsets::PlayerCameraManagerCameraCache + Offsets::CameraCachePov + Offsets::MinimalViewFov);
-            if (fov.has_value() && std::isfinite(*fov) && *fov >= 20.0F && *fov <= 170.0F) cameraFov = *fov;
+            if (fov.has_value() && Winshipping::Math::isFinite(*fov) && *fov >= 20.0F && *fov <= 170.0F) cameraFov = *fov;
             if (!cameraDiagnosticPrinted && std::getenv("WINSHIPPING_BOX_DEBUG") != nullptr) {
                 std::cerr << "box camera: controller=0x" << std::hex << snapshot.localController << " manager=0x" << cameraManagerAddress << " pov=0x" << (cameraManagerAddress + Offsets::PlayerCameraManagerCameraCache + Offsets::CameraCachePov) << std::dec << " fov=" << (fov.has_value() ? std::to_string(*fov) : std::string("unreadable")) << '\n';
             }
@@ -357,22 +344,16 @@ std::optional<CameraView> readCamera(GuestProcess& memory, const Unreal::ActorSn
         addRead(reads, snapshot.cameraRotationPointer + Offsets::EncodedCameraRotationB, encodedB);
         addRead(reads, snapshot.cameraRotationPointer + Offsets::EncodedCameraRotationC, encodedC);
         addRead(reads, snapshot.cameraLocationPointer, location);
-        if (runReads(memory, reads) && std::isfinite(encodedA) && std::isfinite(encodedB) && std::isfinite(encodedC) && std::abs(encodedA) <= 1.1 && std::abs(encodedB) <= 1.1 && std::abs(encodedC) <= 1.001 && std::hypot(encodedA, encodedB) >= 0.1 && std::isfinite(location.x) && std::isfinite(location.y) && std::isfinite(location.z) && std::max({std::abs(location.x), std::abs(location.y), std::abs(location.z)}) >= 0.0001) {
+        if (runReads(memory, reads) && Winshipping::Math::isFinite(encodedA) && Winshipping::Math::isFinite(encodedB) && Winshipping::Math::isFinite(encodedC) && std::abs(encodedA) <= 1.1 && std::abs(encodedB) <= 1.1 && std::abs(encodedC) <= 1.001 && std::hypot(encodedA, encodedB) >= 0.1 && Winshipping::Math::isFinite(location.x) && Winshipping::Math::isFinite(location.y) && Winshipping::Math::isFinite(location.z) && std::max({std::abs(location.x), std::abs(location.y), std::abs(location.z)}) >= 0.0001) {
             constexpr double radiansToDegrees = 57.295779513082320876;
             const Rotator rotation{std::asin(std::clamp(encodedC, -1.0, 1.0)) * radiansToDegrees, std::atan2(-encodedA, encodedB) * radiansToDegrees, 0.0};
-            if (!std::isfinite(cameraFov)) cameraFov = resolveCameraFov(memory, cameraManagerAddress, location, rotation).value_or(cameraFov);
+            if (!Winshipping::Math::isFinite(cameraFov) || cameraFov < 20.0 || cameraFov > 170.0) cameraFov = resolveCameraFov(memory, cameraManagerAddress, location, rotation).value_or(cameraFov);
             if (!cameraDiagnosticPrinted && std::getenv("WINSHIPPING_BOX_DEBUG") != nullptr) {
                 std::cerr << "box camera resolved: location=(" << location.x << ',' << location.y << ',' << location.z << ") rotation=(" << rotation.pitch << ',' << rotation.yaw << ") fov=" << cameraFov << '\n';
-                if (!std::isfinite(cameraFov)) {
-                    const auto worldFov = read<float>(memory, snapshot.world + Offsets::CameraFov);
-                    const auto controllerFov = read<float>(memory, snapshot.localController + Offsets::CameraFov);
-                    const auto locationFov = read<float>(memory, snapshot.cameraLocationPointer + Offsets::CameraFov);
-                    const auto rotationFov = read<float>(memory, snapshot.cameraRotationPointer + Offsets::CameraFov);
-                    std::cerr << "box supplied FOV +0x" << std::hex << Offsets::CameraFov << std::dec
-                              << " world=" << (worldFov.has_value() ? std::to_string(*worldFov) : "unreadable")
-                              << " controller=" << (controllerFov.has_value() ? std::to_string(*controllerFov) : "unreadable")
-                              << " location=" << (locationFov.has_value() ? std::to_string(*locationFov) : "unreadable")
-                              << " rotation=" << (rotationFov.has_value() ? std::to_string(*rotationFov) : "unreadable") << '\n';
+                if (!Winshipping::Math::isFinite(cameraFov) || cameraFov < 20.0 || cameraFov > 170.0) {
+                    const auto factor = read<float>(memory, snapshot.localController + Offsets::PlayerControllerCameraLodFactor);
+                    const auto defaultFov = read<float>(memory, cameraManagerAddress + Offsets::PlayerCameraManagerDefaultFov);
+                    std::cerr << "box FOV controller factor=" << (factor ? std::to_string(*factor) : "unreadable") << " manager default=" << (defaultFov ? std::to_string(*defaultFov) : "unreadable") << '\n';
                     printFovCandidates(memory, "world", snapshot.world, 0x300);
                     printFovCandidates(memory, "controller", snapshot.localController, 0x1000);
                     printFovCandidates(memory, "manager", cameraManagerAddress, 0x3000);
@@ -395,104 +376,36 @@ std::optional<CameraView> readCamera(GuestProcess& memory, const Unreal::ActorSn
     addRead(reads, pov + Offsets::MinimalViewLocation, view.location);
     addRead(reads, snapshot.localController + Offsets::ControllerControlRotation, view.rotation);
     if (!runReads(memory, reads)) return std::nullopt;
-    if (!std::isfinite(view.rotation.pitch) || !std::isfinite(view.rotation.yaw)) {
+    if (!Winshipping::Math::isFinite(view.rotation.pitch) || !Winshipping::Math::isFinite(view.rotation.yaw)) {
         const auto rotation = read<Rotator>(memory, pov + Offsets::MinimalViewRotation);
         if (!rotation.has_value()) return std::nullopt;
         view.rotation = *rotation;
     }
-    if (!std::isfinite(view.location.x) || !std::isfinite(view.location.y) || !std::isfinite(view.location.z)) return std::nullopt;
+    if (!Winshipping::Math::isFinite(view.location.x) || !Winshipping::Math::isFinite(view.location.y) || !Winshipping::Math::isFinite(view.location.z)) return std::nullopt;
     if (std::max({std::abs(view.location.x), std::abs(view.location.y), std::abs(view.location.z)}) < 0.0001) return std::nullopt;
-    if (!std::isfinite(view.rotation.pitch) || !std::isfinite(view.rotation.yaw)) return std::nullopt;
+    if (!Winshipping::Math::isFinite(view.rotation.pitch) || !Winshipping::Math::isFinite(view.rotation.yaw)) return std::nullopt;
     return view;
 }
 
-std::optional<std::pair<double, double>> worldToScreen(const Vector3& world, const CameraView& camera, std::uint16_t width, std::uint16_t height, double* cameraDepth = nullptr) {
-    if (!width || !height || !std::isfinite(camera.fov) || camera.fov < 20.0 || camera.fov > 170.0) return std::nullopt;
-    constexpr double degreesToRadians = 0.017453292519943295769;
-    const double pitch = camera.rotation.pitch * degreesToRadians;
-    const double yaw = camera.rotation.yaw * degreesToRadians;
-    const double sinPitch = std::sin(pitch);
-    const double cosPitch = std::cos(pitch);
-    const double sinYaw = std::sin(yaw);
-    const double cosYaw = std::cos(yaw);
-    const Vector3 delta{world.x - camera.location.x, world.y - camera.location.y, world.z - camera.location.z};
-    const Vector3 forward{cosPitch * cosYaw, cosPitch * sinYaw, sinPitch};
-    const Vector3 right{-sinYaw, cosYaw, 0.0};
-    const Vector3 up{-sinPitch * cosYaw, -sinPitch * sinYaw, cosPitch};
-    const double depth = delta.x * forward.x + delta.y * forward.y + delta.z * forward.z;
-    if (cameraDepth != nullptr) *cameraDepth = depth;
-    if (!std::isfinite(depth) || depth <= 1.0) return std::nullopt;
-    const double horizontal = delta.x * right.x + delta.y * right.y + delta.z * right.z;
-    const double vertical = delta.x * up.x + delta.y * up.y + delta.z * up.z;
-    const double focal = static_cast<double>(width) * 0.5 / std::tan(camera.fov * degreesToRadians * 0.5);
-    const double x = static_cast<double>(width) * 0.5 + horizontal * focal / depth;
-    const double y = static_cast<double>(height) * 0.5 - vertical * focal / depth;
-    if (!std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
-    return std::pair<double, double>{x, y};
-}
-
 bool isVisible(const Unreal::ActorPosition& actor, double worldSeconds) {
-    return plausiblePointer(actor.mesh) && std::isfinite(actor.lastRenderTime) && worldSeconds - static_cast<double>(actor.lastRenderTime) <= 0.06;
-}
-
-bool matchingHighlight(const HighlightingData& left, const HighlightingData& right) {
-    return std::memcmp(&left, &right, sizeof(HighlightingData)) == 0;
-}
-
-HighlightingData playerHighlight(const HighlightingData& original) {
-    HighlightingData applied = original;
-    applied.flags |= ShouldHighlightMask;
-    applied.localPlayerStencil = PlayerHighlightStencil;
-    applied.friendlyStencil = PlayerHighlightStencil;
-    applied.enemyStencil = PlayerHighlightStencil;
-    return applied;
-}
-
-bool restoreCachedHighlight(GuestProcess& memory, std::uint64_t pawn, const CachedHighlight& cached) {
-    const auto component = read<std::uint64_t>(memory, pawn + Offsets::PlayerPawnCustomDepthComponent);
-    const auto mesh = read<std::uint64_t>(memory, pawn + Offsets::PlayerPawnMesh);
-    if (!component.has_value() || *component != cached.component || !mesh.has_value() || *mesh != cached.mesh) return false;
-
-    bool restored = true;
-    const auto currentComponentFlags = read<std::uint8_t>(memory, cached.component + Offsets::CustomDepthEnabledFlags);
-    if (!currentComponentFlags.has_value()) restored = false;
-    else if (*currentComponentFlags == cached.appliedComponentFlags && !write(memory, cached.component + Offsets::CustomDepthEnabledFlags, cached.originalComponentFlags)) restored = false;
-
-    const auto currentHighlight = read<HighlightingData>(memory, cached.component + Offsets::CustomDepthDefaultHighlightingData);
-    if (!currentHighlight.has_value()) restored = false;
-    else if (matchingHighlight(*currentHighlight, cached.applied) && !write(memory, cached.component + Offsets::CustomDepthDefaultHighlightingData, cached.original)) restored = false;
-
-    const auto currentStencil = read<std::int32_t>(memory, cached.mesh + Offsets::PrimitiveCustomDepthStencilValue);
-    if (!currentStencil.has_value()) restored = false;
-    else if (*currentStencil == PlayerHighlightStencil && !write(memory, cached.mesh + Offsets::PrimitiveCustomDepthStencilValue, cached.originalMeshStencil)) restored = false;
-
-    const auto currentMeshFlags = read<std::uint8_t>(memory, cached.mesh + Offsets::PrimitiveRenderCustomDepthFlags);
-    if (!currentMeshFlags.has_value()) restored = false;
-    else if (*currentMeshFlags == cached.appliedMeshFlags && !write(memory, cached.mesh + Offsets::PrimitiveRenderCustomDepthFlags, cached.originalMeshFlags)) restored = false;
-    return restored;
-}
-
-bool applyCachedHighlight(GuestProcess& memory, const CachedHighlight& cached) {
-    const std::uint8_t disabledMeshFlags = cached.appliedMeshFlags & static_cast<std::uint8_t>(~RenderCustomDepthMask);
-    if (!write(memory, cached.component + Offsets::CustomDepthEnabledFlags, cached.appliedComponentFlags)) return false;
-    if (!write(memory, cached.component + Offsets::CustomDepthDefaultHighlightingData, cached.applied)) return false;
-    if (!write(memory, cached.mesh + Offsets::PrimitiveRenderCustomDepthFlags, disabledMeshFlags)) return false;
-    if (!write(memory, cached.mesh + Offsets::PrimitiveCustomDepthStencilValue, static_cast<std::int32_t>(PlayerHighlightStencil))) return false;
-    if (!write(memory, cached.mesh + Offsets::PrimitiveRenderCustomDepthFlags, cached.appliedMeshFlags)) return false;
-
-    const auto componentFlags = read<std::uint8_t>(memory, cached.component + Offsets::CustomDepthEnabledFlags);
-    const auto highlight = read<HighlightingData>(memory, cached.component + Offsets::CustomDepthDefaultHighlightingData);
-    const auto meshFlags = read<std::uint8_t>(memory, cached.mesh + Offsets::PrimitiveRenderCustomDepthFlags);
-    const auto meshStencil = read<std::int32_t>(memory, cached.mesh + Offsets::PrimitiveCustomDepthStencilValue);
-    return componentFlags.has_value() && *componentFlags == cached.appliedComponentFlags && highlight.has_value() && matchingHighlight(*highlight, cached.applied) && meshFlags.has_value() && *meshFlags == cached.appliedMeshFlags && meshStencil.has_value() && *meshStencil == PlayerHighlightStencil;
+    return plausiblePointer(actor.mesh) && Winshipping::Math::isFinite(actor.lastRenderTime) && worldSeconds - static_cast<double>(actor.lastRenderTime) <= 0.06;
 }
 
 bool plausibleTransform(const Transform& transform) {
     const double quaternionNorm = transform.rotation.x * transform.rotation.x + transform.rotation.y * transform.rotation.y + transform.rotation.z * transform.rotation.z + transform.rotation.w * transform.rotation.w;
-    if (!std::isfinite(quaternionNorm) || quaternionNorm < 0.5 || quaternionNorm > 1.5) return false;
-    if (!std::isfinite(transform.translation.x) || !std::isfinite(transform.translation.y) || !std::isfinite(transform.translation.z)) return false;
-    if (!std::isfinite(transform.scale.x) || !std::isfinite(transform.scale.y) || !std::isfinite(transform.scale.z)) return false;
+    if (!Winshipping::Math::isFinite(quaternionNorm) || quaternionNorm < 0.5 || quaternionNorm > 1.5) return false;
+    if (!Winshipping::Math::isFinite(transform.translation.x) || !Winshipping::Math::isFinite(transform.translation.y) || !Winshipping::Math::isFinite(transform.translation.z)) return false;
+    if (!Winshipping::Math::isFinite(transform.scale.x) || !Winshipping::Math::isFinite(transform.scale.y) || !Winshipping::Math::isFinite(transform.scale.z)) return false;
     return std::abs(transform.translation.x) < 10000000.0 && std::abs(transform.translation.y) < 10000000.0 && std::abs(transform.translation.z) < 10000000.0;
+}
+
+bool plausibleWorldLocation(const Vector3& location) {
+    return Winshipping::Math::isFinite(location.x) && Winshipping::Math::isFinite(location.y) && Winshipping::Math::isFinite(location.z) && std::abs(location.x) < 10000000.0 && std::abs(location.y) < 10000000.0 && std::abs(location.z) < 10000000.0;
+}
+
+Vector3 invalidWorldLocation() {
+    const double invalid = std::numeric_limits<double>::quiet_NaN();
+    return Vector3{invalid, invalid, invalid};
 }
 
 Vector3 rotateVector(const Quaternion& rotation, const Vector3& vector) {
@@ -508,60 +421,7 @@ Vector3 rotateVector(const Quaternion& rotation, const Vector3& vector) {
     };
 }
 
-std::optional<Quaternion> normalizedQuaternion(const Quaternion& rotation) {
-    const double normSquared = rotation.x * rotation.x +
-        rotation.y * rotation.y + rotation.z * rotation.z +
-        rotation.w * rotation.w;
-    if (!std::isfinite(normSquared) || normSquared < 1.0e-12) return std::nullopt;
-    const double inverseNorm = 1.0 / std::sqrt(normSquared);
-    return Quaternion{
-        rotation.x * inverseNorm,
-        rotation.y * inverseNorm,
-        rotation.z * inverseNorm,
-        rotation.w * inverseNorm
-    };
-}
-
-std::optional<Vector3> meshLocalVector(const Transform& meshWorld,
-                                       const Vector3& worldVector) {
-    const auto rotation = normalizedQuaternion(meshWorld.rotation);
-    if (!rotation.has_value() ||
-        std::abs(meshWorld.scale.x) < 1.0e-6 ||
-        std::abs(meshWorld.scale.y) < 1.0e-6 ||
-        std::abs(meshWorld.scale.z) < 1.0e-6)
-        return std::nullopt;
-    const Quaternion inverse{
-        -rotation->x, -rotation->y, -rotation->z, rotation->w
-    };
-    const Vector3 localScaled = rotateVector(inverse, worldVector);
-    const Vector3 local{
-        localScaled.x / meshWorld.scale.x,
-        localScaled.y / meshWorld.scale.y,
-        localScaled.z / meshWorld.scale.z
-    };
-    if (!std::isfinite(local.x) || !std::isfinite(local.y) ||
-        !std::isfinite(local.z))
-        return std::nullopt;
-    return local;
-}
-
-std::optional<Vector3> meshWorldVector(const Transform& meshWorld,
-                                       const Vector3& localVector) {
-    const auto rotation = normalizedQuaternion(meshWorld.rotation);
-    if (!rotation.has_value()) return std::nullopt;
-    const Vector3 scaled{
-        localVector.x * meshWorld.scale.x,
-        localVector.y * meshWorld.scale.y,
-        localVector.z * meshWorld.scale.z
-    };
-    const Vector3 world = rotateVector(*rotation, scaled);
-    if (!std::isfinite(world.x) || !std::isfinite(world.y) ||
-        !std::isfinite(world.z))
-        return std::nullopt;
-    return world;
-}
-
-std::optional<Vector3> boneWorldPosition(GuestProcess& memory, std::uint64_t boneArray, int index, const Transform& componentToWorld) {
+std::optional<Vector3> boneWorldPosition(ProcessMemory& memory, std::uint64_t boneArray, int index, const Transform& componentToWorld) {
     const auto bone = read<Transform>(memory, boneArray + static_cast<std::uint64_t>(index) * sizeof(Transform));
     if (!bone.has_value() || !plausibleTransform(*bone)) return std::nullopt;
     const Vector3 scaled{
@@ -573,91 +433,59 @@ std::optional<Vector3> boneWorldPosition(GuestProcess& memory, std::uint64_t bon
     return Vector3{rotated.x + componentToWorld.translation.x, rotated.y + componentToWorld.translation.y, rotated.z + componentToWorld.translation.z};
 }
 
-bool readBoneTransforms(GuestProcess& memory, std::uint64_t boneArray, std::array<Transform, 128>& transforms) {
-    auto* bytes = reinterpret_cast<std::uint8_t*>(transforms.data());
-    return memory.read(boneArray, MutableBytes(reinterpret_cast<char*>(bytes), sizeof(transforms))) == 0;
-}
-
 bool plausibleMeshBone(const Transform& componentToWorld, const Vector3& position) {
     const double distance = std::hypot(std::hypot(position.x - componentToWorld.translation.x, position.y - componentToWorld.translation.y), position.z - componentToWorld.translation.z);
-    return std::isfinite(distance) && distance <= 500.0;
+    return Winshipping::Math::isFinite(distance) && distance <= 500.0;
 }
 
-std::optional<ResolvedBone> scanAimBone(GuestProcess& memory, std::uint64_t boneArray, const Transform& componentToWorld, bool head) {
-    std::array<Transform, 128> transforms{};
-    if (!readBoneTransforms(memory, boneArray, transforms)) return std::nullopt;
-
-    std::optional<ResolvedBone> best;
-    double bestScore = std::numeric_limits<double>::infinity();
-    for (std::size_t index = 0; index < transforms.size(); ++index) {
-        const Transform& bone = transforms[index];
-        if (!plausibleTransform(bone)) continue;
-        const Vector3 scaled{
-            bone.translation.x * componentToWorld.scale.x,
-            bone.translation.y * componentToWorld.scale.y,
-            bone.translation.z * componentToWorld.scale.z
-        };
-        const Vector3 rotated = rotateVector(componentToWorld.rotation, scaled);
-        const Vector3 position{rotated.x + componentToWorld.translation.x, rotated.y + componentToWorld.translation.y, rotated.z + componentToWorld.translation.z};
-        const double horizontal = std::hypot(position.x - componentToWorld.translation.x, position.y - componentToWorld.translation.y);
-        const double vertical = position.z - componentToWorld.translation.z;
-        if (!std::isfinite(horizontal) || !std::isfinite(vertical)) continue;
-
-        if (head) {
-            if (horizontal > 45.0 || vertical < 35.0 || vertical > 160.0) continue;
-            const double score = std::abs(vertical - 75.0) + horizontal * 0.10;
-            if (score >= bestScore) continue;
-            bestScore = score;
-        } else {
-            if (horizontal > 60.0 || vertical < -30.0 || vertical > 90.0) continue;
-            const double score = std::abs(vertical - 25.0) + horizontal * 0.10;
-            if (score >= bestScore) continue;
-            bestScore = score;
-        }
-        best = ResolvedBone{position, static_cast<int>(index)};
-    }
-    return best;
+bool plausiblePoseArray(const RemoteArray& array) {
+    return plausiblePointer(array.data) && array.count > 0 && array.capacity >= array.count && array.capacity <= 4096;
 }
 
-std::optional<ResolvedBone> actorBoneWorldPosition(GuestProcess& memory, const Unreal::ActorPosition& actor, int preferredIndex) {
-    static std::unordered_map<std::uint64_t, CachedAimBones> cachedIndices;
+bool samePoseArray(const RemoteArray& a, const RemoteArray& b) {
+    return a.data == b.data && a.count == b.count && a.capacity == b.capacity;
+}
+
+std::optional<Winshipping::Bones::BoneProfile> meshBoneProfile(ProcessMemory& memory, std::uint64_t mesh, const RemoteArray& pose) {
+    if (!plausiblePoseArray(pose)) return std::nullopt;
+    return Winshipping::Bones::resolveBoneProfile([&memory](std::uint64_t address, void* data, std::size_t size) { return memory.read(address, MutableBytes(reinterpret_cast<char*>(data), size)) == 0; }, mesh, static_cast<std::size_t>(pose.count));
+}
+
+std::optional<ResolvedBone> actorBoneWorldPosition(ProcessMemory& memory, const Unreal::ActorPosition& actor, Winshipping::Aim::Target target) {
     if (!plausiblePointer(actor.mesh)) return std::nullopt;
     Transform componentToWorld{};
-    std::array<std::uint64_t, 2> boneArrays{};
+    std::array<RemoteArray, 2> boneArrays{};
+    constexpr std::array<std::uint64_t, 2> arrayOffsets{Offsets::SkeletalMeshBoneArray, Offsets::SkeletalMeshBoneArrayCache};
     std::vector<ReadRequest> reads;
     reads.reserve(3);
     addRead(reads, actor.mesh + Offsets::SkeletalMeshComponentToWorld, componentToWorld);
     addRead(reads, actor.mesh + Offsets::SkeletalMeshBoneArray, boneArrays[0]);
     addRead(reads, actor.mesh + Offsets::SkeletalMeshBoneArrayCache, boneArrays[1]);
     if (!runReads(memory, reads) || !plausibleTransform(componentToWorld)) return std::nullopt;
-    const bool head = preferredIndex == 110;
-    CachedAimBones& cached = cachedIndices[actor.mesh];
-    int& cachedIndex = head ? cached.head : cached.torso;
-
-    for (const std::uint64_t boneArray : boneArrays) {
-        if (!plausiblePointer(boneArray)) continue;
-        const auto preferredPosition = boneWorldPosition(memory, boneArray, preferredIndex, componentToWorld);
-        if (preferredPosition.has_value() && plausibleMeshBone(componentToWorld, *preferredPosition)) {
-            cachedIndex = preferredIndex;
-            return ResolvedBone{*preferredPosition, preferredIndex};
-        }
-        if (cachedIndex >= 0) {
-            const auto cachedPosition = boneWorldPosition(memory, boneArray, cachedIndex, componentToWorld);
-            if (cachedPosition.has_value() && plausibleMeshBone(componentToWorld, *cachedPosition)) return ResolvedBone{*cachedPosition, cachedIndex};
-            cachedIndex = -1;
-        }
-        const auto scanned = scanAimBone(memory, boneArray, componentToWorld, head);
-        if (scanned.has_value()) {
-            cachedIndex = scanned->index;
-            return scanned;
-        }
+    for (std::size_t slot = 0; slot < boneArrays.size(); ++slot) {
+        const RemoteArray& pose = boneArrays[slot];
+        const auto profile = meshBoneProfile(memory, actor.mesh, pose);
+        if (!profile.has_value()) continue;
+        const int index = target == Winshipping::Aim::Target::Head ? profile->head : profile->torso;
+        if (index < 0 || index >= pose.count) continue;
+        const auto position = boneWorldPosition(memory, pose.data, index, componentToWorld);
+        if (!position.has_value() || !plausibleMeshBone(componentToWorld, *position)) continue;
+        const auto verified = read<RemoteArray>(memory, actor.mesh + arrayOffsets[slot]);
+        if (!verified.has_value() || !samePoseArray(pose, *verified)) continue;
+        return ResolvedBone{*position, index};
     }
     return std::nullopt;
 }
 
-std::optional<std::uint64_t> resolveWorld(GuestProcess& memory, std::uint64_t imageBase) {
+std::optional<std::uint64_t> resolveWorld(ProcessMemory& memory, std::uint64_t imageBase) {
     static std::uint64_t cachedImageBase = 0;
     static std::uint64_t cachedViewport = 0;
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        cachedImageBase = 0;
+        cachedViewport = 0;
+        cachedEpoch = sessionEpoch;
+    }
     if (cachedImageBase != imageBase) {
         cachedImageBase = imageBase;
         cachedViewport = 0;
@@ -677,7 +505,7 @@ std::optional<std::uint64_t> resolveWorld(GuestProcess& memory, std::uint64_t im
     return std::nullopt;
 }
 
-std::optional<std::vector<std::uint64_t>> readPointerArray(GuestProcess& memory, const RemoteArray& array) {
+std::optional<std::vector<std::uint64_t>> readPointerArray(ProcessMemory& memory, const RemoteArray& array) {
     if (array.count < 0 || array.capacity < array.count || static_cast<std::size_t>(array.count) > Config::MaximumActorCount) return std::nullopt;
     if (array.count == 0) return std::vector<std::uint64_t>{};
     if (!plausiblePointer(array.data)) return std::nullopt;
@@ -689,188 +517,122 @@ std::optional<std::vector<std::uint64_t>> readPointerArray(GuestProcess& memory,
     return pointers;
 }
 
-std::array<std::uint64_t, 4> protectedLowSlots(const ProtectedSlotStorage& storage) {
-    std::array<std::uint64_t, 4> slots{};
-    for (std::size_t index = 0; index < slots.size(); ++index) std::memcpy(&slots[index], storage.bytes.data() + (index * 0x20), sizeof(slots[index]));
-    return slots;
-}
-
-std::vector<LlamaAimTarget> llamaAimTargets(GuestProcess& memory, const Unreal::ActorSnapshot& snapshot) {
+std::vector<Unreal::LlamaPosition> llamaTargets(ProcessMemory& memory, const Unreal::ActorSnapshot& snapshot, std::ostream* probe = nullptr) {
     static std::uint64_t cachedWorld = 0;
+    static std::uint64_t cachedClass = 0;
     static std::vector<std::uint64_t> cachedActors;
     static std::chrono::steady_clock::time_point nextRefresh{};
+    static std::chrono::steady_clock::time_point lastSuccessfulDiscovery{};
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        cachedWorld = 0;
+        cachedClass = 0;
+        cachedActors.clear();
+        nextRefresh = {};
+        lastSuccessfulDiscovery = {};
+        cachedEpoch = sessionEpoch;
+    }
     const auto now = std::chrono::steady_clock::now();
     if (cachedWorld != snapshot.world) {
         cachedWorld = snapshot.world;
+        cachedClass = 0;
         cachedActors.clear();
         nextRefresh = now;
+        lastSuccessfulDiscovery = {};
     }
-    if (cachedActors.empty() || now >= nextRefresh) {
-        std::vector<std::uint64_t> worldActors;
-        std::unordered_set<std::uint64_t> visitedActors;
-        const auto levelsArray = read<RemoteArray>(memory, snapshot.world + Offsets::WorldLevels);
-        const auto levels = levelsArray.has_value() ? readPointerArray(memory, *levelsArray) : std::nullopt;
-        if (levels.has_value()) {
-            for (const std::uint64_t level : *levels) {
-                if (!plausiblePointer(level)) continue;
-                const auto actorArray = read<RemoteArray>(memory, level + Offsets::LevelActors);
-                const auto actors = actorArray.has_value() ? readPointerArray(memory, *actorArray) : std::nullopt;
-                if (!actors.has_value()) continue;
-                for (const std::uint64_t actor : *actors) {
-                    if (plausiblePointer(actor) && visitedActors.insert(actor).second) worldActors.push_back(actor);
+    if (now >= nextRefresh) {
+        const auto gameState = read<std::uint64_t>(memory, snapshot.world + Offsets::WorldGameState);
+        const auto mapInfo = gameState.has_value() && plausiblePointer(*gameState) ? read<std::uint64_t>(memory, *gameState + Offsets::GameStateMapInfo) : std::nullopt;
+        const auto llamaClass = mapInfo.has_value() && plausiblePointer(*mapInfo) ? read<std::uint64_t>(memory, *mapInfo + Offsets::MapInfoLlamaClass) : std::nullopt;
+        const auto classDefaultObject = llamaClass.has_value() && plausiblePointer(*llamaClass) ? read<std::uint64_t>(memory, *llamaClass + Offsets::ClassDefaultObject) : std::nullopt;
+        const auto defaultObjectClass = classDefaultObject.has_value() && plausiblePointer(*classDefaultObject) ? read<std::uint64_t>(memory, *classDefaultObject + Offsets::ObjectClass) : std::nullopt;
+        const bool validClass = llamaClass.has_value() && plausiblePointer(*llamaClass) && defaultObjectClass.has_value() && *defaultObjectClass == *llamaClass;
+        if (probe) *probe << "llama probe: map_info=0x" << std::hex << mapInfo.value_or(0) << " class=0x" << llamaClass.value_or(0) << std::dec << " class_valid=" << validClass << '\n';
+        if (validClass) {
+            if (cachedClass != *llamaClass) {
+                cachedClass = *llamaClass;
+                cachedActors.clear();
+            }
+            const auto levelsArray = read<RemoteArray>(memory, snapshot.world + Offsets::WorldLevels);
+            const auto levels = levelsArray.has_value() ? readPointerArray(memory, *levelsArray) : std::nullopt;
+            if (probe) *probe << "llama probe: levels=" << (levels.has_value() ? levels->size() : 0) << '\n';
+            std::vector<std::uint64_t> worldActors;
+            std::unordered_set<std::uint64_t> visitedActors;
+            if (levels.has_value()) {
+                for (const std::uint64_t level : *levels) {
+                    if (!plausiblePointer(level)) continue;
+                    const auto actorArray = read<RemoteArray>(memory, level + Offsets::LevelActors);
+                    const auto actors = actorArray.has_value() ? readPointerArray(memory, *actorArray) : std::nullopt;
+                    if (!actors.has_value()) continue;
+                    for (const std::uint64_t actor : *actors) {
+                        if (plausiblePointer(actor) && visitedActors.insert(actor).second) worldActors.push_back(actor);
+                    }
                 }
             }
-        }
-
-        struct ActorSlots {
-            std::uint64_t actor{};
-            ProtectedSlotStorage storage{};
-        };
-        std::vector<ActorSlots> actorSlots(worldActors.size());
-        std::vector<ReadRequest> actorSlotReads;
-        actorSlotReads.reserve(actorSlots.size());
-        for (std::size_t index = 0; index < worldActors.size(); ++index) {
-            actorSlots[index].actor = worldActors[index];
-            addRead(actorSlotReads, worldActors[index] + Offsets::ObjectProtectedSlots, actorSlots[index].storage);
-        }
-        runReads(memory, actorSlotReads);
-
-        std::unordered_set<std::uint64_t> uniqueCandidates;
-        for (const ActorSlots& actor : actorSlots) {
-            for (const std::uint64_t candidate : protectedLowSlots(actor.storage)) {
-                if (plausiblePointer(candidate)) uniqueCandidates.insert(candidate);
+            if (probe) *probe << "llama probe: world_actors=" << worldActors.size() << '\n';
+            struct ActorClass {
+                std::uint64_t actor{};
+                std::uint64_t actorClass{};
+            };
+            std::vector<ActorClass> actorClasses(worldActors.size());
+            std::vector<ReadRequest> classReads;
+            classReads.reserve(actorClasses.size());
+            for (std::size_t index = 0; index < worldActors.size(); ++index) {
+                actorClasses[index].actor = worldActors[index];
+                addRead(classReads, worldActors[index] + Offsets::ObjectClass, actorClasses[index].actorClass);
             }
-        }
-        struct CandidateSlots {
-            std::uint64_t object{};
-            ProtectedSlotStorage storage{};
-        };
-        std::vector<CandidateSlots> candidateSlots;
-        candidateSlots.reserve(uniqueCandidates.size());
-        for (const std::uint64_t candidate : uniqueCandidates) candidateSlots.push_back(CandidateSlots{candidate, {}});
-        std::vector<ReadRequest> candidateSlotReads;
-        candidateSlotReads.reserve(candidateSlots.size());
-        for (CandidateSlots& candidate : candidateSlots) addRead(candidateSlotReads, candidate.object + Offsets::ObjectProtectedSlots, candidate.storage);
-        runReads(memory, candidateSlotReads);
-
-        std::unordered_map<std::uint64_t, std::array<std::uint64_t, 4>> slotsByObject;
-        std::unordered_map<std::uint64_t, std::size_t> nestedPointerVotes;
-        slotsByObject.reserve(candidateSlots.size());
-        for (const CandidateSlots& candidate : candidateSlots) {
-            const auto slots = protectedLowSlots(candidate.storage);
-            slotsByObject.emplace(candidate.object, slots);
-            std::unordered_set<std::uint64_t> uniqueNestedPointers;
-            for (const std::uint64_t nested : slots) {
-                if (plausiblePointer(nested)) uniqueNestedPointers.insert(nested);
+            const bool classReadsOkay = runReads(memory, classReads);
+            if (probe) *probe << "llama probe: class_batch_ok=" << classReadsOkay << '\n';
+            if (!classReadsOkay) {
+                for (ActorClass& actor : actorClasses) actor.actorClass = read<std::uint64_t>(memory, actor.actor + Offsets::ObjectClass).value_or(0);
             }
-            for (const std::uint64_t nested : uniqueNestedPointers) ++nestedPointerVotes[nested];
-        }
-        std::uint64_t metaClass = 0;
-        std::size_t metaClassVotes = 0;
-        for (const auto& [candidate, votes] : nestedPointerVotes) {
-            if (votes > metaClassVotes) {
-                metaClass = candidate;
-                metaClassVotes = votes;
-            }
-        }
-
-        std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> actorsByClass;
-        if (plausiblePointer(metaClass)) {
-            for (const ActorSlots& actor : actorSlots) {
-                for (const std::uint64_t candidate : protectedLowSlots(actor.storage)) {
-                    const auto candidateStorage = slotsByObject.find(candidate);
-                    if (candidateStorage == slotsByObject.end()) continue;
-                    if (std::find(candidateStorage->second.begin(), candidateStorage->second.end(), metaClass) == candidateStorage->second.end()) continue;
-                    actorsByClass[candidate].push_back(actor.actor);
-                    break;
-                }
-            }
-        }
-
-        struct PositionedCandidate {
-            std::uint64_t actor{};
-            std::uint64_t actorClass{};
-            std::uint64_t root{};
-            Vector3 position{};
-            float supplyDropSpawnOffset{};
-        };
-        std::vector<PositionedCandidate> positionedCandidates;
-        for (const auto& [actorClass, actors] : actorsByClass) {
-            if (actors.size() != Config::ExpectedLlamaCount) continue;
-            for (const std::uint64_t actor : actors) positionedCandidates.push_back(PositionedCandidate{actor, actorClass, 0, {}, 0.0F});
-        }
-        std::vector<ReadRequest> rootReads;
-        rootReads.reserve(positionedCandidates.size() * 2);
-        for (PositionedCandidate& candidate : positionedCandidates) {
-            addRead(rootReads, candidate.actor + Offsets::ActorRootComponent, candidate.root);
-            addRead(rootReads, candidate.actor + Offsets::AthenaSupplyDropSpawnOffsetZ, candidate.supplyDropSpawnOffset);
-        }
-        runReads(memory, rootReads);
-        std::vector<ReadRequest> positionReads;
-        positionReads.reserve(positionedCandidates.size());
-        for (PositionedCandidate& candidate : positionedCandidates) {
-            if (plausiblePointer(candidate.root)) addRead(positionReads, candidate.root + Offsets::SceneComponentRelativeLocation, candidate.position);
-        }
-        runReads(memory, positionReads);
-
-        std::unordered_map<std::uint64_t, std::vector<PositionedCandidate>> positionedByClass;
-        for (const PositionedCandidate& candidate : positionedCandidates) {
-            if (!std::isfinite(candidate.position.x) || !std::isfinite(candidate.position.y) || !std::isfinite(candidate.position.z)) continue;
-            positionedByClass[candidate.actorClass].push_back(candidate);
-        }
-        std::vector<std::uint64_t> matchingClasses;
-        for (const auto& [actorClass, actors] : positionedByClass) {
-            if (actors.size() != Config::ExpectedLlamaCount) continue;
-            double spreadSquared = 0.0;
-            bool validSupplyDropOffsets = true;
-            bool hasPositiveSupplyDropOffset = false;
-            for (const PositionedCandidate& actor : actors) {
-                const double spawnOffset = static_cast<double>(actor.supplyDropSpawnOffset);
-                if (!std::isfinite(spawnOffset) || std::abs(spawnOffset) > Config::LlamaMaximumSpawnOffset) {
-                    validSupplyDropOffsets = false;
-                    break;
-                }
-                if (spawnOffset >= Config::LlamaMinimumSpawnOffset) hasPositiveSupplyDropOffset = true;
-            }
-            if (!validSupplyDropOffsets || !hasPositiveSupplyDropOffset) continue;
-            for (std::size_t left = 0; left < actors.size(); ++left) {
-                for (std::size_t right = left + 1; right < actors.size(); ++right) {
-                    const double dx = actors[left].position.x - actors[right].position.x;
-                    const double dy = actors[left].position.y - actors[right].position.y;
-                    const double dz = actors[left].position.z - actors[right].position.z;
-                    spreadSquared = std::max(spreadSquared, (dx * dx) + (dy * dy) + (dz * dz));
-                }
-            }
-            if (spreadSquared >= Config::LlamaMinimumSpread * Config::LlamaMinimumSpread) matchingClasses.push_back(actorClass);
-        }
-        if (matchingClasses.size() == 1) {
-            const std::uint64_t llamaClass = matchingClasses.front();
             std::vector<std::uint64_t> discoveredActors;
-            for (const PositionedCandidate& candidate : positionedByClass[llamaClass]) discoveredActors.push_back(candidate.actor);
-            if (discoveredActors.size() == Config::ExpectedLlamaCount) cachedActors = std::move(discoveredActors);
+            std::size_t classMatches = 0;
+            for (const ActorClass& actor : actorClasses) {
+                if (actor.actorClass != *llamaClass) continue;
+                ++classMatches;
+                const auto spawnOffset = read<float>(memory, actor.actor + Offsets::AthenaSupplyDropSpawnOffsetZ);
+                if (!spawnOffset.has_value() || !Winshipping::Math::isFinite(*spawnOffset) || *spawnOffset < Config::LlamaMinimumSpawnOffset || *spawnOffset > Config::LlamaMaximumSpawnOffset) continue;
+                const auto root = read<std::uint64_t>(memory, actor.actor + Offsets::ActorRootComponent);
+                if (!root.has_value() || !plausiblePointer(*root)) continue;
+                const auto position = read<Vector3>(memory, *root + Offsets::SceneComponentRelativeLocation);
+                if (!position.has_value() || !Winshipping::Math::isFinite(position->x) || !Winshipping::Math::isFinite(position->y) || !Winshipping::Math::isFinite(position->z)) continue;
+                discoveredActors.push_back(actor.actor);
+                if (probe) *probe << "llama probe: actor=0x" << std::hex << actor.actor << std::dec << " pos=" << position->x << ',' << position->y << ',' << position->z << " spawn_offset=" << *spawnOffset << '\n';
+            }
+            if (probe) *probe << "llama probe: class_matches=" << classMatches << " verified_actors=" << discoveredActors.size() << '\n';
+            if (!discoveredActors.empty()) {
+                cachedActors = std::move(discoveredActors);
+                lastSuccessfulDiscovery = now;
+            }
         }
+        if (!cachedActors.empty() && lastSuccessfulDiscovery != std::chrono::steady_clock::time_point{} && now - lastSuccessfulDiscovery >= Config::LlamaStaleGrace) cachedActors.clear();
         nextRefresh = now + (cachedActors.empty() ? Config::LlamaDiscoveryRetryInterval : Config::LlamaDiscoveryRefreshInterval);
     }
 
-    std::vector<LlamaAimTarget> targets;
+    std::vector<Unreal::LlamaPosition> targets;
     targets.reserve(cachedActors.size());
     for (const std::uint64_t actor : cachedActors) {
+        const auto actorClass = read<std::uint64_t>(memory, actor + Offsets::ObjectClass);
+        if (!actorClass.has_value() || *actorClass != cachedClass) continue;
         const auto root = read<std::uint64_t>(memory, actor + Offsets::ActorRootComponent);
         if (!root.has_value() || !plausiblePointer(*root)) continue;
         const auto position = read<Vector3>(memory, *root + Offsets::SceneComponentRelativeLocation);
-        if (!position.has_value() || !std::isfinite(position->x) || !std::isfinite(position->y) || !std::isfinite(position->z)) continue;
-        targets.push_back(LlamaAimTarget{actor, Vector3{position->x, position->y, position->z + Config::LlamaAimHeight}});
+        if (!position.has_value() || !Winshipping::Math::isFinite(position->x) || !Winshipping::Math::isFinite(position->y) || !Winshipping::Math::isFinite(position->z)) continue;
+        targets.push_back(Unreal::LlamaPosition{actor, position->x, position->y, position->z + Config::LlamaMarkerHeight});
     }
+    if (probe) *probe << "llama probe: cached_actors=" << cachedActors.size() << " targets=" << targets.size() << '\n';
     return targets;
 }
 
-Unreal::GroundItemSnapshot groundItemTargets(GuestProcess& memory, const Unreal::ActorSnapshot& snapshot, std::string_view itemName, std::optional<Unreal::ItemRarity> rarity) {
+Unreal::GroundItemSnapshot groundItemTargets(ProcessMemory& memory, std::uint64_t imageBase, const Unreal::ActorSnapshot& snapshot) {
     struct DefinitionName {
         std::string display;
-        std::string normalized;
+        std::optional<bool> weapon;
     };
     struct PickupMetadata {
         bool pickup{};
+        bool transient{};
         std::uint64_t definition{};
         std::chrono::steady_clock::time_point checked{};
     };
@@ -880,36 +642,79 @@ Unreal::GroundItemSnapshot groundItemTargets(GuestProcess& memory, const Unreal:
         std::uint64_t definition{};
         std::uint64_t parentPickup{};
         std::int32_t rarityLevel{-1};
+        bool flagsValid{};
+        bool definitionValid{};
+        bool parentValid{};
+        bool rarityValid{};
+    };
+    struct RetainedPickup {
+        Unreal::GroundItemPosition position;
+        std::chrono::steady_clock::time_point lastValidated{};
     };
     static std::uint64_t cachedWorld = 0;
-    static std::string cachedQuery;
-    static std::optional<Unreal::ItemRarity> cachedRarity;
     static std::chrono::steady_clock::time_point nextRefresh{};
     static bool scanIncomplete = false;
     static Unreal::GroundItemSnapshot cachedSnapshot{};
     static std::unordered_map<std::uint64_t, DefinitionName> definitionNames;
     static std::unordered_map<std::uint64_t, PickupMetadata> actorMetadata;
     static std::unordered_map<std::uint64_t, Unreal::ItemRarity> pickupRarities;
+    static std::unordered_map<std::uint64_t, RetainedPickup> retainedPickups;
+    static Winshipping::Items::PickupClassFilter pickupClasses;
+    static Winshipping::Items::WeaponDefinitionClassifier weaponDefinitions;
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        cachedWorld = 0;
+        nextRefresh = {};
+        scanIncomplete = false;
+        cachedSnapshot = {};
+        definitionNames.clear();
+        actorMetadata.clear();
+        pickupRarities.clear();
+        retainedPickups.clear();
+        pickupClasses.reset();
+        weaponDefinitions.reset();
+        cachedEpoch = sessionEpoch;
+    }
 
-    const std::string query = lowercaseAscii(itemName);
     const auto now = std::chrono::steady_clock::now();
-    if (cachedWorld == snapshot.world && cachedQuery == query && cachedRarity == rarity && now < nextRefresh && !scanIncomplete) return cachedSnapshot;
+    if (cachedWorld == snapshot.world && now < nextRefresh) return cachedSnapshot;
     if (cachedWorld != snapshot.world) {
         definitionNames.clear();
         actorMetadata.clear();
         pickupRarities.clear();
+        retainedPickups.clear();
+        pickupClasses.reset();
+        weaponDefinitions.reset();
     }
     cachedWorld = snapshot.world;
-    cachedQuery = query;
-    cachedRarity = rarity;
     nextRefresh = now + Config::GroundItemRefreshInterval;
     cachedSnapshot = Unreal::GroundItemSnapshot{};
-    if (query.empty()) return cachedSnapshot;
+
+    const auto publishRetained = [&]() {
+        for (auto iterator = retainedPickups.begin(); iterator != retainedPickups.end();) {
+            if (now - iterator->second.lastValidated > Config::GroundItemStaleGraceInterval) {
+                actorMetadata.erase(iterator->first);
+                pickupRarities.erase(iterator->first);
+                iterator = retainedPickups.erase(iterator);
+            } else {
+                cachedSnapshot.positions.push_back(iterator->second.position);
+                ++iterator;
+            }
+        }
+    };
 
     const auto levelsArray = read<RemoteArray>(memory, snapshot.world + Offsets::WorldLevels);
-    if (!levelsArray.has_value()) return cachedSnapshot;
+    if (!levelsArray.has_value()) {
+        nextRefresh = now + std::chrono::milliseconds(100);
+        publishRetained();
+        return cachedSnapshot;
+    }
     const auto levels = readPointerArray(memory, *levelsArray);
-    if (!levels.has_value()) return cachedSnapshot;
+    if (!levels.has_value()) {
+        nextRefresh = now + std::chrono::milliseconds(100);
+        publishRetained();
+        return cachedSnapshot;
+    }
 
     std::unordered_set<std::uint64_t> visitedActors;
     std::vector<std::uint64_t> worldActors;
@@ -927,46 +732,119 @@ Unreal::GroundItemSnapshot groundItemTargets(GuestProcess& memory, const Unreal:
         }
     }
 
-    std::vector<PickupProbe> probes;
-    probes.reserve(std::min<std::size_t>(worldActors.size(), Config::GroundItemProbeBudget));
-    scanIncomplete = false;
-    std::size_t unresolvedActors = 0;
+    std::vector<std::uint64_t> candidates;
+    candidates.reserve(worldActors.size());
     for (const std::uint64_t actor : worldActors) {
         const auto known = actorMetadata.find(actor);
-        if (known != actorMetadata.end() && (known->second.pickup || now - known->second.checked < Config::NegativePickupCacheLifetime)) continue;
-        ++unresolvedActors;
-        if (probes.size() >= Config::GroundItemProbeBudget) {
-            scanIncomplete = true;
-            continue;
-        }
-        probes.push_back(PickupProbe{actor, 0, 0, 0, -1});
+        if (known != actorMetadata.end() && (known->second.pickup || now - known->second.checked < (known->second.transient ? std::chrono::seconds(1) : Config::NegativePickupCacheLifetime))) continue;
+        candidates.push_back(actor);
     }
+    std::vector<PickupProbe> probes;
+#if defined(WINSHIPPING_LINUX)
+    constexpr std::size_t fallbackProbeBudget = 256;
+#else
+    constexpr std::size_t fallbackProbeBudget = Config::GroundItemProbeBudget;
+#endif
+    probes.reserve(std::min<std::size_t>(candidates.size(), fallbackProbeBudget));
+    std::size_t pendingActors = 0;
+    cachedSnapshot.pickupClassVerified = pickupClasses.initialize(memory, imageBase);
+    cachedSnapshot.weaponClassVerified = weaponDefinitions.initialize(memory, imageBase);
+    if (cachedSnapshot.pickupClassVerified) {
+        struct CandidateClass {
+            std::uint64_t actor{};
+            std::uint64_t actorClass{};
+            bool valid{};
+        };
+        const std::size_t count = std::min(candidates.size(), Config::GroundItemClassProbeBudget);
+        std::vector<CandidateClass> typed(count);
+        for (std::size_t index = 0; index < count; ++index) typed[index].actor = candidates[index];
+        for (std::size_t start = 0; start < typed.size(); start += 256) {
+            const std::size_t end = std::min(start + 256, typed.size());
+            std::vector<ReadRequest> classReads;
+            classReads.reserve(end - start);
+            for (std::size_t index = start; index < end; ++index) addRead(classReads, typed[index].actor + Offsets::ObjectClass, typed[index].actorClass);
+            const bool batchRead = runReads(memory, classReads);
+            for (std::size_t index = start; index < end; ++index) {
+                if (batchRead) { typed[index].valid = true; continue; }
+                const auto actorClass = read<std::uint64_t>(memory, typed[index].actor + Offsets::ObjectClass);
+                if (actorClass) { typed[index].actorClass = *actorClass; typed[index].valid = true; }
+            }
+        }
+        pendingActors = candidates.size() - count;
+        for (const CandidateClass& candidate : typed) {
+            const auto kind = candidate.valid ? pickupClasses.classify(memory, candidate.actorClass) : Winshipping::Items::PickupActorKind::Unknown;
+            if (kind == Winshipping::Items::PickupActorKind::Pickup) {
+                if (probes.size() < Config::GroundItemProbeBudget) probes.push_back(PickupProbe{candidate.actor});
+                else ++pendingActors;
+            } else if (kind == Winshipping::Items::PickupActorKind::Effect) {
+                const auto parent = read<std::uint64_t>(memory, candidate.actor + Offsets::PickupEffectParentPickupActor);
+                const auto rarity = read<std::int32_t>(memory, candidate.actor + Offsets::PickupsParentRarityLevel);
+                if (parent && rarity && plausiblePointer(*parent) && *rarity >= 0 && *rarity <= static_cast<std::int32_t>(Unreal::ItemRarity::Unattainable)) pickupRarities[*parent] = static_cast<Unreal::ItemRarity>(*rarity);
+                actorMetadata[candidate.actor] = PickupMetadata{false, !parent || !rarity, 0, now};
+            } else if (kind == Winshipping::Items::PickupActorKind::Other) actorMetadata[candidate.actor] = PickupMetadata{false, false, 0, now};
+            else { actorMetadata[candidate.actor] = PickupMetadata{false, true, 0, now}; ++pendingActors; }
+        }
+    } else {
+        for (const std::uint64_t actor : candidates) {
+            if (probes.size() >= fallbackProbeBudget) { ++pendingActors; continue; }
+            probes.push_back(PickupProbe{actor});
+        }
+    }
+    scanIncomplete = pendingActors != 0;
     std::vector<ReadRequest> probeReads;
-    probeReads.reserve(probes.size() * (rarity.has_value() ? 4 : 2));
+    probeReads.reserve(probes.size() * 4);
     for (PickupProbe& probe : probes) {
         addRead(probeReads, probe.actor + Offsets::PickupFlags, probe.flags);
         addRead(probeReads, probe.actor + Offsets::PickupPrimaryItemEntry + Offsets::ItemEntryItemDefinition, probe.definition);
-        if (rarity.has_value()) {
-            addRead(probeReads, probe.actor + Offsets::PickupEffectParentPickupActor, probe.parentPickup);
-            addRead(probeReads, probe.actor + Offsets::PickupsParentRarityLevel, probe.rarityLevel);
-        }
+        addRead(probeReads, probe.actor + Offsets::PickupEffectParentPickupActor, probe.parentPickup);
+        addRead(probeReads, probe.actor + Offsets::PickupsParentRarityLevel, probe.rarityLevel);
     }
-    runReads(memory, probeReads);
-    for (const PickupProbe& probe : probes) {
-        if (rarity.has_value() && plausiblePointer(probe.parentPickup) && probe.rarityLevel >= 0 && probe.rarityLevel <= static_cast<std::int32_t>(Unreal::ItemRarity::Unattainable)) pickupRarities[probe.parentPickup] = static_cast<Unreal::ItemRarity>(probe.rarityLevel);
-        PickupMetadata metadata{false, 0, now};
-        if ((probe.flags & Offsets::PickupPickedUpMask) == 0 && plausiblePointer(probe.definition)) {
-            auto knownName = definitionNames.find(probe.definition);
-            if (knownName == definitionNames.end()) {
-                const auto resolvedName = readItemName(memory, probe.definition);
-                const std::string display = resolvedName.value_or(std::string{});
-                knownName = definitionNames.emplace(probe.definition, DefinitionName{display, lowercaseAscii(display)}).first;
-            }
-            if (!knownName->second.display.empty()) metadata = PickupMetadata{true, probe.definition, now};
+    const bool probesRead = runReads(memory, probeReads);
+    for (PickupProbe& probe : probes) {
+        if (probesRead) {
+            probe.flagsValid = true;
+            probe.definitionValid = true;
+            probe.parentValid = true;
+            probe.rarityValid = true;
+            continue;
         }
+        const auto flags = read<std::uint8_t>(memory, probe.actor + Offsets::PickupFlags);
+        const auto definition = read<std::uint64_t>(memory, probe.actor + Offsets::PickupPrimaryItemEntry + Offsets::ItemEntryItemDefinition);
+        const auto parent = read<std::uint64_t>(memory, probe.actor + Offsets::PickupEffectParentPickupActor);
+        const auto rarity = read<std::int32_t>(memory, probe.actor + Offsets::PickupsParentRarityLevel);
+        if (flags) { probe.flags = *flags; probe.flagsValid = true; }
+        if (definition) { probe.definition = *definition; probe.definitionValid = true; }
+        if (parent) { probe.parentPickup = *parent; probe.parentValid = true; }
+        if (rarity) { probe.rarityLevel = *rarity; probe.rarityValid = true; }
+    }
+    for (const PickupProbe& probe : probes) {
+        if (probe.parentValid && probe.rarityValid && plausiblePointer(probe.parentPickup) && probe.rarityLevel >= 0 && probe.rarityLevel <= static_cast<std::int32_t>(Unreal::ItemRarity::Unattainable)) pickupRarities[probe.parentPickup] = static_cast<Unreal::ItemRarity>(probe.rarityLevel);
+        if (!probe.flagsValid || !probe.definitionValid) {
+            if (actorMetadata.find(probe.actor) == actorMetadata.end()) actorMetadata[probe.actor] = PickupMetadata{false, true, 0, now};
+            continue;
+        }
+        PickupMetadata metadata{false, false, 0, now};
+        if ((probe.flags & Offsets::PickupPickedUpMask) == 0 && plausiblePointer(probe.definition)) {
+            const auto itemKind = cachedSnapshot.weaponClassVerified ? weaponDefinitions.classify(memory, probe.definition) : std::optional<bool>{};
+            if (!cachedSnapshot.weaponClassVerified || itemKind.has_value()) {
+                auto knownName = definitionNames.find(probe.definition);
+                if (knownName == definitionNames.end()) {
+                    const auto resolvedName = readItemName(memory, probe.definition);
+                    if (resolvedName && !resolvedName->empty()) knownName = definitionNames.emplace(probe.definition, DefinitionName{*resolvedName, std::nullopt}).first;
+                }
+                if (knownName != definitionNames.end()) metadata = PickupMetadata{true, false, probe.definition, now};
+                else metadata.transient = true;
+            }
+        }
+        if (!metadata.pickup) retainedPickups.erase(probe.actor);
         actorMetadata[probe.actor] = metadata;
     }
-    cachedSnapshot.pendingActors = unresolvedActors > probes.size() ? unresolvedActors - probes.size() : 0;
+    cachedSnapshot.pendingActors = pendingActors;
+    if (cachedSnapshot.weaponClassVerified) {
+        for (auto& [definition, name] : definitionNames) {
+            if (!name.weapon.has_value()) name.weapon = weaponDefinitions.classify(memory, definition);
+        }
+    }
 
     struct MatchedPickup {
         std::uint64_t actor{};
@@ -974,48 +852,81 @@ Unreal::GroundItemSnapshot groundItemTargets(GuestProcess& memory, const Unreal:
         const DefinitionName* name{};
         std::optional<Unreal::ItemRarity> rarity;
         std::uint64_t root{};
+        std::uint64_t currentDefinition{};
         std::uint8_t flags{};
         Vector3 position{};
+        bool rootValid{};
+        bool flagsValid{};
+        bool definitionValid{};
+        bool positionValid{};
     };
     std::vector<MatchedPickup> matches;
-    for (const std::uint64_t actor : worldActors) {
-        const auto metadata = actorMetadata.find(actor);
-        if (metadata == actorMetadata.end() || !metadata->second.pickup) continue;
-        const auto name = definitionNames.find(metadata->second.definition);
-        if (name == definitionNames.end() || name->second.normalized.find(query) == std::string::npos) continue;
+    for (const auto& [actor, metadata] : actorMetadata) {
+        if (!metadata.pickup) continue;
+        const auto name = definitionNames.find(metadata.definition);
+        if (name == definitionNames.end()) continue;
         const auto knownRarity = pickupRarities.find(actor);
-        if (rarity.has_value() && (knownRarity == pickupRarities.end() || knownRarity->second < *rarity)) continue;
         const std::optional<Unreal::ItemRarity> matchedRarity = knownRarity == pickupRarities.end() ? std::nullopt : std::optional<Unreal::ItemRarity>{knownRarity->second};
-        matches.push_back(MatchedPickup{actor, metadata->second.definition, &name->second, matchedRarity, 0, 0, {}});
+        matches.push_back(MatchedPickup{actor, metadata.definition, &name->second, matchedRarity});
     }
 
     std::vector<ReadRequest> rootReads;
-    rootReads.reserve(matches.size() * 2);
+    rootReads.reserve(matches.size() * 3);
     for (MatchedPickup& match : matches) {
         addRead(rootReads, match.actor + Offsets::ActorRootComponent, match.root);
         addRead(rootReads, match.actor + Offsets::PickupFlags, match.flags);
+        addRead(rootReads, match.actor + Offsets::PickupPrimaryItemEntry + Offsets::ItemEntryItemDefinition, match.currentDefinition);
     }
-    runReads(memory, rootReads);
+    const bool rootsRead = runReads(memory, rootReads);
+    for (MatchedPickup& match : matches) {
+        if (rootsRead) {
+            match.rootValid = true;
+            match.flagsValid = true;
+            match.definitionValid = true;
+            continue;
+        }
+        const auto root = read<std::uint64_t>(memory, match.actor + Offsets::ActorRootComponent);
+        const auto flags = read<std::uint8_t>(memory, match.actor + Offsets::PickupFlags);
+        const auto definition = read<std::uint64_t>(memory, match.actor + Offsets::PickupPrimaryItemEntry + Offsets::ItemEntryItemDefinition);
+        if (root) { match.root = *root; match.rootValid = true; }
+        if (flags) { match.flags = *flags; match.flagsValid = true; }
+        if (definition) { match.currentDefinition = *definition; match.definitionValid = true; }
+    }
     std::vector<ReadRequest> locationReads;
     locationReads.reserve(matches.size());
     for (MatchedPickup& match : matches) {
-        if ((match.flags & Offsets::PickupPickedUpMask) == 0 && plausiblePointer(match.root)) addRead(locationReads, match.root + Offsets::SceneComponentRelativeLocation, match.position);
+        if (match.rootValid && match.flagsValid && match.definitionValid && (match.flags & Offsets::PickupPickedUpMask) == 0 && match.currentDefinition == match.definition && plausiblePointer(match.root)) addRead(locationReads, match.root + Offsets::SceneComponentRelativeLocation, match.position);
     }
-    runReads(memory, locationReads);
+    const bool locationsRead = runReads(memory, locationReads);
+    for (MatchedPickup& match : matches) {
+        if (!match.rootValid || !match.flagsValid || !match.definitionValid || (match.flags & Offsets::PickupPickedUpMask) != 0 || match.currentDefinition != match.definition) continue;
+        if (!plausiblePointer(match.root)) continue;
+        if (locationsRead) { match.positionValid = true; continue; }
+        const auto position = read<Vector3>(memory, match.root + Offsets::SceneComponentRelativeLocation);
+        if (position) { match.position = *position; match.positionValid = true; }
+    }
     for (const MatchedPickup& match : matches) {
-        if ((match.flags & Offsets::PickupPickedUpMask) != 0 || !plausiblePointer(match.root) || !std::isfinite(match.position.x) || !std::isfinite(match.position.y) || !std::isfinite(match.position.z)) continue;
-        cachedSnapshot.positions.push_back(Unreal::GroundItemPosition{match.actor, match.definition, match.name->display, match.rarity, match.position.x, match.position.y, match.position.z});
+        if (match.flagsValid && match.definitionValid && ((match.flags & Offsets::PickupPickedUpMask) != 0 || match.currentDefinition != match.definition)) {
+            actorMetadata.erase(match.actor);
+            pickupRarities.erase(match.actor);
+            retainedPickups.erase(match.actor);
+            continue;
+        }
+        if (!match.positionValid || !Winshipping::Math::isFinite(match.position.x) || !Winshipping::Math::isFinite(match.position.y) || !Winshipping::Math::isFinite(match.position.z)) continue;
+        retainedPickups.insert_or_assign(match.actor, RetainedPickup{Unreal::GroundItemPosition{match.actor, match.definition, match.name->display, match.rarity, match.position.x, match.position.y, match.position.z, match.name->weapon.value_or(false)}, now});
     }
 
     for (auto iterator = actorMetadata.begin(); iterator != actorMetadata.end();) {
-        if (visitedActors.find(iterator->first) == visitedActors.end()) iterator = actorMetadata.erase(iterator);
+        if (!iterator->second.pickup && visitedActors.find(iterator->first) == visitedActors.end()) iterator = actorMetadata.erase(iterator);
+        else if (iterator->second.pickup && retainedPickups.find(iterator->first) == retainedPickups.end() && visitedActors.find(iterator->first) == visitedActors.end()) iterator = actorMetadata.erase(iterator);
         else ++iterator;
     }
     for (auto iterator = pickupRarities.begin(); iterator != pickupRarities.end();) {
-        if (visitedActors.find(iterator->first) == visitedActors.end()) iterator = pickupRarities.erase(iterator);
+        if (visitedActors.find(iterator->first) == visitedActors.end() && retainedPickups.find(iterator->first) == retainedPickups.end()) iterator = pickupRarities.erase(iterator);
         else ++iterator;
     }
-    if (scanIncomplete) nextRefresh = now;
+    publishRetained();
+    if (scanIncomplete) nextRefresh = now + std::chrono::milliseconds(50);
     return cachedSnapshot;
 }
 
@@ -1023,7 +934,13 @@ Unreal::GroundItemSnapshot groundItemTargets(GuestProcess& memory, const Unreal:
 
 namespace Unreal {
 
-bool probeGameWorld(GuestProcess& memory, std::uint64_t imageBase) {
+std::optional<std::string> itemDefinitionName(ProcessMemory& memory, std::uint64_t definition) { return readItemName(memory, definition); }
+
+void resetSessionCaches() {
+    ++sessionEpoch;
+}
+
+bool probeGameWorld(ProcessMemory& memory, std::uint64_t imageBase) {
     const auto engine = read<std::uint64_t>(memory, imageBase + Offsets::GEngine);
     if (!engine || !plausiblePointer(*engine)) return false;
     const auto viewport = read<std::uint64_t>(memory, *engine + Offsets::GameViewport);
@@ -1037,7 +954,7 @@ bool probeGameWorld(GuestProcess& memory, std::uint64_t imageBase) {
     return players->count == 0 || plausiblePointer(players->data);
 }
 
-std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t imageBase, bool ignoreIsABot) {
+std::optional<ActorSnapshot> actorPositions(ProcessMemory& memory, std::uint64_t imageBase, bool excludeBots) {
     const auto world = resolveWorld(memory, imageBase);
     if (!world.has_value()) return std::nullopt;
 
@@ -1076,9 +993,18 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
         if (!plausiblePointer(fields.playerState)) continue;
         addRead(playerReads, fields.playerState + Offsets::PlayerStatePawnPrivate, fields.pawn);
         addRead(playerReads, fields.playerState + Offsets::PlayerStateTeamIndex, fields.team);
-        if (!ignoreIsABot) addRead(playerReads, fields.playerState + Offsets::PlayerStateBotFlags, fields.botFlags);
+        if (excludeBots) addRead(playerReads, fields.playerState + Offsets::PlayerStateBotFlags, fields.botFlags);
     }
-    runReads(memory, playerReads);
+    const auto failedPlayerReads = failedReads(memory, playerReads);
+    snapshot.readFaultCount += failedPlayerReads.size();
+    if (!failedPlayerReads.empty()) {
+        for (PlayerFields& fields : playerFields) {
+            if (!plausiblePointer(fields.playerState)) continue;
+            if (failedPlayerReads.count(fields.playerState + Offsets::PlayerStatePawnPrivate)) fields.pawn = 0;
+            if (failedPlayerReads.count(fields.playerState + Offsets::PlayerStateTeamIndex)) fields.team = 0xFF;
+            if (excludeBots && failedPlayerReads.count(fields.playerState + Offsets::PlayerStateBotFlags)) fields.pawn = 0;
+        }
+    }
 
     struct PawnFields {
         std::uint64_t playerState{};
@@ -1086,12 +1012,13 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
         std::uint64_t root{};
         std::uint64_t mesh{};
         std::uint8_t team{0xFF};
+        std::uint8_t dbnoFlags{};
     };
     std::vector<PawnFields> pawns;
     pawns.reserve(playerFields.size());
     for (const PlayerFields& fields : playerFields) {
         if (!plausiblePointer(fields.playerState)) continue;
-        if (!ignoreIsABot && (fields.botFlags & Offsets::PlayerStateBotMask) != 0) {
+        if (excludeBots && (fields.botFlags & Offsets::PlayerStateBotMask) != 0) {
             ++snapshot.filteredBotCount;
             continue;
         }
@@ -1104,25 +1031,41 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
     }
 
     std::vector<ReadRequest> pawnReads;
-    pawnReads.reserve(pawns.size() * 2);
+    pawnReads.reserve(pawns.size() * 3);
     for (PawnFields& fields : pawns) {
         addRead(pawnReads, fields.pawn + Offsets::ActorRootComponent, fields.root);
         addRead(pawnReads, fields.pawn + Offsets::PlayerPawnMesh, fields.mesh);
+        addRead(pawnReads, fields.pawn + Offsets::PlayerPawnDbnoFlags, fields.dbnoFlags);
     }
-    runReads(memory, pawnReads);
+    const auto failedPawnReads = failedReads(memory, pawnReads);
+    snapshot.readFaultCount += failedPawnReads.size();
+    if (!failedPawnReads.empty()) {
+        for (PawnFields& fields : pawns) {
+            if (failedPawnReads.count(fields.pawn + Offsets::ActorRootComponent)) fields.root = 0;
+            if (failedPawnReads.count(fields.pawn + Offsets::PlayerPawnMesh)) fields.mesh = 0;
+            if (failedPawnReads.count(fields.pawn + Offsets::PlayerPawnDbnoFlags)) fields.dbnoFlags = 0;
+        }
+    }
 
     struct ComponentFields {
-        Vector3 location{};
+        Vector3 location{invalidWorldLocation()};
         float lastRenderTime{std::numeric_limits<float>::lowest()};
     };
     std::vector<ComponentFields> components(pawns.size());
     std::vector<ReadRequest> componentReads;
     componentReads.reserve(pawns.size() * 2);
     for (std::size_t index = 0; index < pawns.size(); ++index) {
-        if (plausiblePointer(pawns[index].root)) addRead(componentReads, pawns[index].root + Offsets::SceneComponentRelativeLocation, components[index].location);
-        if (plausiblePointer(pawns[index].mesh)) addRead(componentReads, pawns[index].mesh + Offsets::PrimitiveComponentLastRenderTime, components[index].lastRenderTime);
+        if (plausiblePointer(pawns[index].root)) addRead(componentReads, pawns[index].root + Offsets::SceneComponentWorldLocation, components[index].location);
+        if (plausiblePointer(pawns[index].mesh)) addRead(componentReads, pawns[index].mesh + Offsets::PrimitiveComponentLastRenderTimeOnScreen, components[index].lastRenderTime);
     }
-    runReads(memory, componentReads);
+    const auto failedComponentReads = failedReads(memory, componentReads);
+    snapshot.readFaultCount += failedComponentReads.size();
+    if (!failedComponentReads.empty()) {
+        for (std::size_t index = 0; index < pawns.size(); ++index) {
+            if (plausiblePointer(pawns[index].root) && failedComponentReads.count(pawns[index].root + Offsets::SceneComponentWorldLocation)) components[index].location = invalidWorldLocation();
+            if (plausiblePointer(pawns[index].mesh) && failedComponentReads.count(pawns[index].mesh + Offsets::PrimitiveComponentLastRenderTimeOnScreen)) components[index].lastRenderTime = std::numeric_limits<float>::lowest();
+        }
+    }
 
     for (std::size_t index = 0; index < pawns.size(); ++index) {
         const PawnFields& fields = pawns[index];
@@ -1131,13 +1074,11 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
             ++snapshot.missingRootCount;
             continue;
         }
-        if (!std::isfinite(component.location.x) || !std::isfinite(component.location.y) || !std::isfinite(component.location.z)) {
+        if (!plausibleWorldLocation(component.location)) {
             ++snapshot.invalidLocationCount;
             continue;
         }
-        snapshot.positions.push_back(ActorPosition{fields.pawn, fields.playerState,
-            fields.root, fields.mesh, fields.team, component.lastRenderTime,
-            component.location.x, component.location.y, component.location.z});
+        snapshot.positions.push_back(ActorPosition{fields.pawn, fields.playerState, fields.root, fields.mesh, fields.team, component.lastRenderTime, component.location.x, component.location.y, component.location.z, (fields.dbnoFlags & Offsets::PlayerPawnDbnoMask) != 0});
     }
 
     if (plausiblePointer(gameInstance)) {
@@ -1167,8 +1108,8 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
                             }
                             const auto root = read<std::uint64_t>(memory, snapshot.localPawn + Offsets::ActorRootComponent);
                             if (root.has_value() && plausiblePointer(*root)) {
-                                const auto location = read<Vector3>(memory, *root + Offsets::SceneComponentRelativeLocation);
-                                if (location.has_value() && std::isfinite(location->x) && std::isfinite(location->y) && std::isfinite(location->z)) {
+                                const auto location = read<Vector3>(memory, *root + Offsets::SceneComponentWorldLocation);
+                                if (location.has_value() && plausibleWorldLocation(*location)) {
                                     snapshot.hasLocalPosition = true;
                                     snapshot.localX = location->x;
                                     snapshot.localY = location->y;
@@ -1184,11 +1125,11 @@ std::optional<ActorSnapshot> actorPositions(GuestProcess& memory, std::uint64_t 
     return snapshot;
 }
 
-GroundItemSnapshot findGroundItems(GuestProcess& memory, const ActorSnapshot& snapshot, std::string_view itemName, std::optional<ItemRarity> rarity) {
-    return groundItemTargets(memory, snapshot, itemName, rarity);
+GroundItemSnapshot findGroundItems(ProcessMemory& memory, std::uint64_t imageBase, const ActorSnapshot& snapshot) {
+    return groundItemTargets(memory, imageBase, snapshot);
 }
 
-std::optional<std::uint64_t> currentVehicle(GuestProcess& memory, const ActorSnapshot& snapshot) {
+std::optional<std::uint64_t> currentVehicle(ProcessMemory& memory, const ActorSnapshot& snapshot) {
     if (!plausiblePointer(snapshot.localPawn)) return std::nullopt;
     const auto vehicle = read<std::uint64_t>(memory, snapshot.localPawn + Offsets::PlayerPawnCurrentVehicle);
     if (!vehicle.has_value()) return std::nullopt;
@@ -1215,7 +1156,7 @@ std::string_view weaponCategoryName(WeaponCategory category) {
     return "unknown";
 }
 
-std::optional<WeaponSnapshot> currentWeapon(GuestProcess& memory, const ActorSnapshot& snapshot) {
+std::optional<WeaponSnapshot> currentWeapon(ProcessMemory& memory, const ActorSnapshot& snapshot) {
     if (!plausiblePointer(snapshot.localPawn)) return std::nullopt;
     const auto weapon = read<std::uint64_t>(memory, snapshot.localPawn + Offsets::PawnCurrentWeapon);
     if (!weapon.has_value()) return std::nullopt;
@@ -1233,11 +1174,25 @@ std::optional<WeaponSnapshot> currentWeapon(GuestProcess& memory, const ActorSna
     return WeaponSnapshot{weaponActor, plausiblePointer(definition) ? definition : 0, std::move(name), nameCategory.value_or(WeaponCategory::Unknown)};
 }
 
-std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnapshot& snapshot, double smoothing, bool activationDown, bool ignoreTeams, bool writeMemory) {
+std::optional<double> cameraHorizontalFov(ProcessMemory& memory, const ActorSnapshot& snapshot) {
+    const auto camera = readCamera(memory, snapshot);
+    if (!camera.has_value() || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) return std::nullopt;
+    return camera->fov;
+}
+
+std::optional<AimResult> aimAtNearestPawn(ProcessMemory& memory, const ActorSnapshot& snapshot, double smoothing, double headAimRangeMeters, std::uint16_t aimFovDegrees, bool activationDown, bool ignoreTeams, bool writeMemory, bool forceHead, bool ignoreDowned) {
     static bool wasAiming = false;
     static bool activationWasDown = false;
     static std::uint64_t previousController = 0;
     static std::uint64_t lockedTarget = 0;
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        wasAiming = false;
+        activationWasDown = false;
+        previousController = 0;
+        lockedTarget = 0;
+        cachedEpoch = sessionEpoch;
+    }
     const std::uint64_t currentController = snapshot.localController;
 
     const auto clearAimState = [&memory, &currentController]() {
@@ -1249,8 +1204,6 @@ std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnaps
         return cleared;
     };
 
-    if (!plausiblePointer(currentController) || !plausiblePointer(snapshot.localPawn)) return std::nullopt;
-
     if (!activationDown) {
         activationWasDown = false;
         lockedTarget = 0;
@@ -1259,34 +1212,42 @@ std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnaps
         return AimResult{false, cleared, snapshot.localPawn, 0, snapshot.localTeam, 0xFF, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     }
 
+    if (!plausiblePointer(currentController) || !plausiblePointer(snapshot.localPawn)) return std::nullopt;
+
     const auto camera = readCamera(memory, snapshot);
-    if (!camera.has_value() || !std::isfinite(snapshot.worldSeconds)) return std::nullopt;
+    if (!camera.has_value() || !Winshipping::Math::isFinite(snapshot.worldSeconds)) return std::nullopt;
     const Vector3& cameraLocation = camera->location;
     const Rotator& cameraRotation = camera->rotation;
     const std::uint8_t localTeam = snapshot.localTeam;
+    if (ignoreDowned && lockedTarget != 0) {
+        const std::uint64_t targetToCheck = lockedTarget;
+        const auto locked = std::find_if(snapshot.positions.begin(), snapshot.positions.end(), [targetToCheck](const ActorPosition& candidate) { return candidate.actor == targetToCheck; });
+        if (locked != snapshot.positions.end() && locked->downed) lockedTarget = 0;
+    }
 
     const ActorPosition* bestTarget = nullptr;
     Rotator bestDesired{};
     int bestTargetBone = -1;
     double bestTargetDistance = 0.0;
-    double bestDistanceSquared = std::numeric_limits<double>::infinity();
+    double bestDistanceSquared = std::numeric_limits<double>::max();
     for (const ActorPosition& candidate : snapshot.positions) {
         if (candidate.actor == snapshot.localPawn) continue;
         if (!ignoreTeams && localTeam != 0xFF && candidate.team != 0xFF && candidate.team == localTeam) continue;
+        if (ignoreDowned && candidate.downed) continue;
         if (!isVisible(candidate, snapshot.worldSeconds)) continue;
         if (activationDown && activationWasDown && lockedTarget != 0 && candidate.actor != lockedTarget) continue;
 
         const double targetDistance = std::hypot(std::hypot(candidate.x - cameraLocation.x, candidate.y - cameraLocation.y), candidate.z - cameraLocation.z);
-        if (!std::isfinite(targetDistance)) continue;
-        const int targetBone = targetDistance <= Config::HeadAimMaximumDistance ? 110 : 3;
+        if (!Winshipping::Math::isFinite(targetDistance)) continue;
+        const auto targetBone = Winshipping::Aim::requestedTarget(targetDistance, headAimRangeMeters, forceHead);
         const auto targetPosition = actorBoneWorldPosition(memory, candidate, targetBone);
         if (!targetPosition.has_value()) continue;
         const auto desired = lookAt(cameraLocation, targetPosition->position);
         if (!desired.has_value()) continue;
-        const double pitchDelta = normalizedAngle(desired->pitch - cameraRotation.pitch);
-        const double yawDelta = normalizedAngle(desired->yaw - cameraRotation.yaw);
-        const double distanceSquared = pitchDelta * pitchDelta + yawDelta * yawDelta;
-        if (activationDown && lockedTarget == 0 && distanceSquared > Config::MaximumAimAngle * Config::MaximumAimAngle) continue;
+        const double angularDistance = Winshipping::Aim::angularDistanceDegrees(cameraRotation.pitch, cameraRotation.yaw, desired->pitch, desired->yaw);
+        if (!Winshipping::Math::isFinite(angularDistance)) continue;
+        const double distanceSquared = angularDistance * angularDistance;
+        if (activationDown && lockedTarget == 0 && !Winshipping::Aim::withinFov(angularDistance, aimFovDegrees)) continue;
         if (distanceSquared >= bestDistanceSquared) continue;
         bestDistanceSquared = distanceSquared;
         bestTarget = &candidate;
@@ -1297,6 +1258,7 @@ std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnaps
 
     if (bestTarget == nullptr) {
         const bool cleared = clearAimState();
+        lockedTarget = 0;
         if (activationDown) activationWasDown = true;
         return AimResult{activationDown, cleared, snapshot.localPawn, 0, localTeam, 0xFF, -1, 0.0, 0.0, cameraRotation.pitch, cameraRotation.yaw, 0.0, 0.0, 0.0, 0.0};
     }
@@ -1318,166 +1280,84 @@ std::optional<AimResult> aimAtNearestPawn(GuestProcess& memory, const ActorSnaps
     return AimResult{true, wrote, snapshot.localPawn, bestTarget->actor, localTeam, bestTarget->team, bestTargetBone, bestTargetDistance / 100.0, std::sqrt(bestDistanceSquared), cameraRotation.pitch, cameraRotation.yaw, bestDesired.pitch, bestDesired.yaw, rotationInput.pitch, rotationInput.yaw};
 }
 
-std::optional<AimResult> aimAtNearestLlama(GuestProcess& memory, const ActorSnapshot& snapshot, bool activationDown, bool writeMemory) {
-    static bool wasAiming = false;
-    static bool activationWasDown = false;
-    static std::uint64_t previousController = 0;
-    static std::uint64_t lockedTarget = 0;
-    const std::uint64_t currentController = snapshot.localController;
-
-    const auto clearAimState = [&memory, &currentController]() {
-        bool cleared = true;
-        if (wasAiming && plausiblePointer(currentController)) cleared = write(memory, currentController + Offsets::PlayerControllerRotationInput, Rotator{});
-        if (wasAiming && plausiblePointer(previousController) && previousController != currentController) cleared = write(memory, previousController + Offsets::PlayerControllerRotationInput, Rotator{}) && cleared;
-        wasAiming = false;
-        previousController = 0;
-        return cleared;
-    };
-
-    if (!plausiblePointer(currentController) || !plausiblePointer(snapshot.localPawn)) return std::nullopt;
-
-    if (!activationDown) {
-        activationWasDown = false;
-        lockedTarget = 0;
-        if (!wasAiming) return AimResult{false, true, snapshot.localPawn, 0, snapshot.localTeam, 0xFF, -2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-        const bool cleared = clearAimState();
-        return AimResult{false, cleared, snapshot.localPawn, 0, snapshot.localTeam, 0xFF, -2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    }
-
-    const auto camera = readCamera(memory, snapshot);
-    if (!camera.has_value()) return std::nullopt;
-    const Vector3& cameraLocation = camera->location;
-    const Rotator& cameraRotation = camera->rotation;
-    const std::uint8_t localTeam = snapshot.localTeam;
-
-    const Vector3 selectionOrigin = cameraLocation;
-    const auto targets = llamaAimTargets(memory, snapshot);
-    const LlamaAimTarget* bestTarget = nullptr;
-    Rotator bestDesired{};
-    double bestTargetDistance = 0.0;
-    double bestAngularDistanceSquared = 0.0;
-    double bestSelectionDistanceSquared = std::numeric_limits<double>::infinity();
-    for (const LlamaAimTarget& candidate : targets) {
-        if (activationWasDown && lockedTarget != 0 && candidate.actor != lockedTarget) continue;
-        const double selectionDx = candidate.position.x - selectionOrigin.x;
-        const double selectionDy = candidate.position.y - selectionOrigin.y;
-        const double selectionDz = candidate.position.z - selectionOrigin.z;
-        const double selectionDistanceSquared = selectionDx * selectionDx + selectionDy * selectionDy + selectionDz * selectionDz;
-        if (!std::isfinite(selectionDistanceSquared) || selectionDistanceSquared >= bestSelectionDistanceSquared) continue;
-        const auto desired = lookAt(cameraLocation, candidate.position);
-        if (!desired.has_value()) continue;
-        const double pitchDelta = normalizedAngle(desired->pitch - cameraRotation.pitch);
-        const double yawDelta = normalizedAngle(desired->yaw - cameraRotation.yaw);
-        bestTarget = &candidate;
-        bestDesired = *desired;
-        bestTargetDistance = std::hypot(std::hypot(candidate.position.x - cameraLocation.x, candidate.position.y - cameraLocation.y), candidate.position.z - cameraLocation.z);
-        bestAngularDistanceSquared = pitchDelta * pitchDelta + yawDelta * yawDelta;
-        bestSelectionDistanceSquared = selectionDistanceSquared;
-    }
-
-    if (bestTarget == nullptr) {
-        lockedTarget = 0;
-        activationWasDown = true;
-        const bool cleared = clearAimState();
-        return AimResult{true, cleared, snapshot.localPawn, 0, localTeam, 0xFF, -2, 0.0, 0.0, cameraRotation.pitch, cameraRotation.yaw, 0.0, 0.0, 0.0, 0.0};
-    }
-
-    if (!activationWasDown || lockedTarget == 0) lockedTarget = bestTarget->actor;
-    activationWasDown = true;
-    const double pitchDelta = normalizedAngle(bestDesired.pitch - cameraRotation.pitch);
-    const double yawDelta = normalizedAngle(bestDesired.yaw - cameraRotation.yaw);
-    const Rotator rotationInput{pitchDelta / Config::LlamaAimSmoothing, yawDelta / Config::LlamaAimSmoothing, 0.0};
-    if (!writeMemory) {
-        if (wasAiming) clearAimState();
-        return AimResult{true, false, snapshot.localPawn, bestTarget->actor, localTeam, 0xFF, -2, bestTargetDistance / 100.0, std::sqrt(bestAngularDistanceSquared), cameraRotation.pitch, cameraRotation.yaw, bestDesired.pitch, bestDesired.yaw, rotationInput.pitch, rotationInput.yaw};
-    }
-    if (wasAiming && previousController != currentController && plausiblePointer(previousController)) write(memory, previousController + Offsets::PlayerControllerRotationInput, Rotator{});
-    const bool wrote = write(memory, currentController + Offsets::PlayerControllerRotationInput, rotationInput);
-    previousController = currentController;
-    wasAiming = true;
-    return AimResult{true, wrote, snapshot.localPawn, bestTarget->actor, localTeam, 0xFF, -2, bestTargetDistance / 100.0, std::sqrt(bestAngularDistanceSquared), cameraRotation.pitch, cameraRotation.yaw, bestDesired.pitch, bestDesired.yaw, rotationInput.pitch, rotationInput.yaw};
+void probeLlamas(ProcessMemory& memory, const ActorSnapshot& snapshot, std::ostream& output) {
+    llamaTargets(memory, snapshot, &output);
 }
 
-std::optional<AimResult> aimAtNearestGroundItem(GuestProcess& memory, const ActorSnapshot& snapshot, const GroundItemSnapshot& items, bool activationDown, bool writeMemory) {
-    static bool wasAiming = false;
-    static bool activationWasDown = false;
-    static std::uint64_t previousController = 0;
-    static std::uint64_t lockedTarget = 0;
-    const std::uint64_t currentController = snapshot.localController;
-
-    const auto clearAimState = [&memory, &currentController]() {
-        bool cleared = true;
-        if (wasAiming && plausiblePointer(currentController)) cleared = write(memory, currentController + Offsets::PlayerControllerRotationInput, Rotator{});
-        if (wasAiming && plausiblePointer(previousController) && previousController != currentController) cleared = write(memory, previousController + Offsets::PlayerControllerRotationInput, Rotator{}) && cleared;
-        wasAiming = false;
-        previousController = 0;
-        return cleared;
-    };
-
-    if (!plausiblePointer(currentController) || !plausiblePointer(snapshot.localPawn)) return std::nullopt;
-
-    if (!activationDown) {
-        activationWasDown = false;
-        lockedTarget = 0;
-        if (!wasAiming) return AimResult{false, true, snapshot.localPawn, 0, snapshot.localTeam, 0xFF, -3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-        const bool cleared = clearAimState();
-        return AimResult{false, cleared, snapshot.localPawn, 0, snapshot.localTeam, 0xFF, -3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    }
-
-    const auto camera = readCamera(memory, snapshot);
-    if (!camera.has_value()) return std::nullopt;
-    const Vector3& cameraLocation = camera->location;
-    const Rotator& cameraRotation = camera->rotation;
-    const std::uint8_t localTeam = snapshot.localTeam;
-
-    const GroundItemPosition* bestTarget = nullptr;
-    Rotator bestDesired{};
-    double bestTargetDistance = 0.0;
-    double bestAngularDistanceSquared = 0.0;
-    double bestSelectionDistanceSquared = std::numeric_limits<double>::infinity();
-    for (const GroundItemPosition& candidate : items.positions) {
-        if (activationWasDown && lockedTarget != 0 && candidate.actor != lockedTarget) continue;
-        const Vector3 position{candidate.x, candidate.y, candidate.z};
-        const double selectionDx = position.x - cameraLocation.x;
-        const double selectionDy = position.y - cameraLocation.y;
-        const double selectionDz = position.z - cameraLocation.z;
-        const double selectionDistanceSquared = selectionDx * selectionDx + selectionDy * selectionDy + selectionDz * selectionDz;
-        if (!std::isfinite(selectionDistanceSquared) || selectionDistanceSquared >= bestSelectionDistanceSquared) continue;
-        const auto desired = lookAt(cameraLocation, position);
-        if (!desired.has_value()) continue;
-        const double pitchDelta = normalizedAngle(desired->pitch - cameraRotation.pitch);
-        const double yawDelta = normalizedAngle(desired->yaw - cameraRotation.yaw);
-        bestTarget = &candidate;
-        bestDesired = *desired;
-        bestTargetDistance = std::sqrt(selectionDistanceSquared);
-        bestAngularDistanceSquared = pitchDelta * pitchDelta + yawDelta * yawDelta;
-        bestSelectionDistanceSquared = selectionDistanceSquared;
-    }
-
-    if (bestTarget == nullptr) {
-        lockedTarget = 0;
-        activationWasDown = true;
-        const bool cleared = clearAimState();
-        return AimResult{true, cleared, snapshot.localPawn, 0, localTeam, 0xFF, -3, 0.0, 0.0, cameraRotation.pitch, cameraRotation.yaw, 0.0, 0.0, 0.0, 0.0};
-    }
-
-    if (!activationWasDown || lockedTarget == 0) lockedTarget = bestTarget->actor;
-    activationWasDown = true;
-    const double pitchDelta = normalizedAngle(bestDesired.pitch - cameraRotation.pitch);
-    const double yawDelta = normalizedAngle(bestDesired.yaw - cameraRotation.yaw);
-    const Rotator rotationInput{pitchDelta / Config::GroundItemAimSmoothing, yawDelta / Config::GroundItemAimSmoothing, 0.0};
-    if (!writeMemory) {
-        if (wasAiming) clearAimState();
-        return AimResult{true, false, snapshot.localPawn, bestTarget->actor, localTeam, 0xFF, -3, bestTargetDistance / 100.0, std::sqrt(bestAngularDistanceSquared), cameraRotation.pitch, cameraRotation.yaw, bestDesired.pitch, bestDesired.yaw, rotationInput.pitch, rotationInput.yaw};
-    }
-    if (wasAiming && previousController != currentController && plausiblePointer(previousController)) write(memory, previousController + Offsets::PlayerControllerRotationInput, Rotator{});
-    const bool wrote = write(memory, currentController + Offsets::PlayerControllerRotationInput, rotationInput);
-    previousController = currentController;
-    wasAiming = true;
-    return AimResult{true, wrote, snapshot.localPawn, bestTarget->actor, localTeam, 0xFF, -3, bestTargetDistance / 100.0, std::sqrt(bestAngularDistanceSquared), cameraRotation.pitch, cameraRotation.yaw, bestDesired.pitch, bestDesired.yaw, rotationInput.pitch, rotationInput.yaw};
+std::vector<LlamaPosition> llamaPositions(ProcessMemory& memory, const ActorSnapshot& snapshot) {
+    return llamaTargets(memory, snapshot);
 }
 
-std::vector<PlayerBoxTarget> playerBoxTargets(GuestProcess& memory,
+std::vector<LlamaMarker> projectLlamaMarkers(ProcessMemory& memory, const ActorSnapshot& snapshot, const std::vector<LlamaPosition>& llamas, std::uint16_t screenWidth, std::uint16_t screenHeight) {
+    std::vector<LlamaMarker> markers;
+    if (!screenWidth || !screenHeight || llamas.empty()) return markers;
+    const auto camera = readCamera(memory, snapshot);
+    if (!camera.has_value() || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) return markers;
+    markers.reserve(llamas.size());
+    for (const LlamaPosition& llama : llamas) {
+        const auto projected = worldToScreen(Vector3{llama.x, llama.y, llama.z}, *camera, screenWidth, screenHeight);
+        if (!projected.has_value()) continue;
+        if (projected->first < -28.0 || projected->first > screenWidth + 28.0 || projected->second < 0.0 || projected->second > screenHeight + 65.0) continue;
+        markers.push_back(LlamaMarker{llama.actor, static_cast<int>(std::lround(projected->first)), static_cast<int>(std::lround(projected->second))});
+    }
+    return markers;
+}
+
+std::vector<ItemMarker> projectItemMarkers(ProcessMemory& memory, const ActorSnapshot& snapshot, const GroundItemSnapshot& items, double maxDistanceMeters, bool includeAmmo, std::optional<ItemRarity> minimumRarity, bool excludeSelectedRarityWeapons, std::uint16_t screenWidth, std::uint16_t screenHeight, const std::vector<std::string>& itemBlacklist, const std::vector<std::string>& itemKeywords, bool keywordTracers, const Winshipping::Items::InventoryFilter* inventoryFilter) {
+    std::vector<ItemMarker> markers;
+    if (!screenWidth || !screenHeight || items.positions.empty()) return markers;
+    const auto camera = readCamera(memory, snapshot);
+    if (!camera.has_value() || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) return markers;
+    const auto blacklistKeys = Winshipping::Items::blacklistKeys(itemBlacklist);
+    for (const GroundItemPosition& item : items.positions) {
+        if (Winshipping::Items::blacklisted(blacklistKeys, item.name)) continue;
+        if (!Winshipping::Items::shouldDisplayPickup(item.name, includeAmmo)) continue;
+        if (!Winshipping::Items::meetsLootRarityFilter(item.rarity, minimumRarity, excludeSelectedRarityWeapons, item.isWeapon)) continue;
+        if (inventoryFilter && !inventoryFilter->shouldShow(item.name, item.rarity)) continue;
+        const Vector3 world{item.x, item.y, item.z};
+        const double dx = world.x - camera->location.x;
+        const double dy = world.y - camera->location.y;
+        const double dz = world.z - camera->location.z;
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0;
+        if (!Winshipping::Math::isFinite(distance)) continue;
+        const bool keywordMatched = Winshipping::Items::itemMatchesKeyword(itemKeywords, item.name);
+        if (!Winshipping::Items::itemVisibleAtDistance(distance, maxDistanceMeters, keywordMatched)) continue;
+        const auto screen = worldToScreen(world, *camera, screenWidth, screenHeight);
+        const bool iconVisible = screen && screen->first >= 25.0 && screen->first <= screenWidth - 25.0 && screen->second >= 55.0 && screen->second <= screenHeight - 25.0;
+        if (iconVisible) {
+            markers.push_back(ItemMarker{item.name, item.rarity, distance, static_cast<int>(std::lround(screen->first)), static_cast<int>(std::lround(screen->second)), item.actor, keywordMatched, false});
+            continue;
+        }
+        if (!keywordMatched || !keywordTracers) continue;
+        const CameraRelativePoint relative = cameraRelativePoint(world, *camera);
+        const auto edge = Winshipping::Items::itemTracerEdge(relative.horizontal, relative.vertical, screenWidth, screenHeight);
+        if (!edge) continue;
+        markers.push_back(ItemMarker{item.name, item.rarity, distance, edge->first, edge->second, item.actor, true, true});
+    }
+    std::sort(markers.begin(), markers.end(), [](const ItemMarker& left, const ItemMarker& right) { return left.keywordMatched != right.keywordMatched ? left.keywordMatched : left.distanceMeters < right.distanceMeters; });
+    const auto ordinary = std::find_if(markers.begin(), markers.end(), [](const ItemMarker& marker) { return !marker.keywordMatched; });
+    if (markers.end() - ordinary > 128) markers.erase(ordinary + 128, markers.end());
+    std::stable_partition(markers.begin(), markers.end(), [](const ItemMarker& marker) { return !marker.keywordMatched; });
+    return markers;
+}
+
+std::vector<WorldObjectMarker> projectWorldObjectMarkers(ProcessMemory& memory, const ActorSnapshot& snapshot, const std::vector<WorldObjectPosition>& objects, bool vendingEnabled, std::optional<ItemRarity> vendingMinimumRarity, double vendingMaxDistanceMeters, bool closestVehicleEnabled, const Winshipping::World::VehicleTypeMask& vehicleTypesEnabled, std::uint16_t screenWidth, std::uint16_t screenHeight) {
+    std::vector<WorldObjectMarker> markers;
+    if (!screenWidth || !screenHeight || objects.empty()) return markers;
+    const auto camera = readCamera(memory, snapshot);
+    if (!camera || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) return markers;
+    const auto selected = Winshipping::World::select(objects, camera->location.x, camera->location.y, camera->location.z, vendingEnabled, vendingMinimumRarity, vendingMaxDistanceMeters, closestVehicleEnabled, vehicleTypesEnabled);
+    for (const auto& entry : selected) {
+        const WorldObjectPosition& object = *entry.object;
+        const Vector3 world{object.x, object.y, object.z};
+        const auto screen = worldToScreen(world, *camera, screenWidth, screenHeight);
+        if (!screen || screen->first < 20.0 || screen->first > screenWidth - 20.0 || screen->second < 30.0 || screen->second > screenHeight - 20.0) continue;
+        markers.push_back({object.actor, object.kind, object.rarity, entry.distanceMeters, static_cast<int>(std::lround(screen->first)), static_cast<int>(std::lround(screen->second)), object.vehicleType});
+    }
+    return markers;
+}
+
+std::vector<PlayerBoxTarget> playerBoxTargets(ProcessMemory& memory,
                                                const ActorSnapshot& snapshot,
                                                const std::vector<PlayerBoxTarget>& previousTargets,
                                                bool ignoreTeams) {
@@ -1520,43 +1400,18 @@ std::vector<PlayerBoxTarget> playerBoxTargets(GuestProcess& memory,
         if (matchingIdentity) {
             PlayerBoxTarget refreshed = *previous;
             refreshed.visible = isVisible(candidate, snapshot.worldSeconds);
+            refreshed.downed = candidate.downed;
             refreshed.missedRebuilds = 0;
             targets.push_back(refreshed);
             emittedActors.insert(candidate.actor);
             continue;
         }
-        const auto meshWorld = read<Transform>(
-            memory, candidate.mesh + Offsets::SkeletalMeshComponentToWorld);
-        if (!meshWorld.has_value() || !plausibleTransform(*meshWorld)) {
+        const auto rootWorld = read<Vector3>(memory, candidate.root + Offsets::SceneComponentWorldLocation);
+        if (!rootWorld.has_value() || !plausibleWorldLocation(*rootWorld)) {
             blockedActors.insert(candidate.actor);
             continue;
         }
-        const Vector3 worldMeshToRoot{
-            candidate.x - meshWorld->translation.x,
-            candidate.y - meshWorld->translation.y,
-            candidate.z - meshWorld->translation.z
-        };
-        const auto localMeshToRoot = meshLocalVector(*meshWorld, worldMeshToRoot);
-        if (!localMeshToRoot.has_value() ||
-            std::hypot(std::hypot(worldMeshToRoot.x, worldMeshToRoot.y),
-                       worldMeshToRoot.z) > 250.0) {
-            blockedActors.insert(candidate.actor);
-            continue;
-        }
-
-        targets.push_back(PlayerBoxTarget{
-            candidate.actor,
-            candidate.root,
-            candidate.mesh,
-            localMeshToRoot->x,
-            localMeshToRoot->y,
-            localMeshToRoot->z,
-            candidate.x,
-            candidate.y,
-            candidate.z,
-            isVisible(candidate, snapshot.worldSeconds),
-            0
-        });
+        targets.push_back(PlayerBoxTarget{candidate.actor, candidate.root, candidate.mesh, rootWorld->x, rootWorld->y, rootWorld->z, isVisible(candidate, snapshot.worldSeconds), candidate.downed, 0});
         emittedActors.insert(candidate.actor);
     }
 
@@ -1569,11 +1424,11 @@ std::vector<PlayerBoxTarget> playerBoxTargets(GuestProcess& memory,
     return targets;
 }
 
-bool refreshPlayerBoxTargets(GuestProcess& memory,
+bool refreshPlayerBoxTargets(ProcessMemory& memory,
                              std::vector<PlayerBoxTarget>& targets,
                              double worldSeconds) {
     struct TargetUpdate {
-        Vector3 location{};
+        Vector3 location{invalidWorldLocation()};
         Transform meshWorld{};
         float lastRenderTime{std::numeric_limits<float>::lowest()};
     };
@@ -1587,28 +1442,46 @@ bool refreshPlayerBoxTargets(GuestProcess& memory,
     static std::uint64_t diagnosticPolls = 0;
     static std::uint64_t diagnosticRootChanges = 0;
     static std::uint64_t diagnosticMeshChanges = 0;
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        previousMotion.clear();
+        diagnosticStart = std::chrono::steady_clock::now();
+        diagnosticPolls = 0;
+        diagnosticRootChanges = 0;
+        diagnosticMeshChanges = 0;
+        cachedEpoch = sessionEpoch;
+    }
     const bool diagnoseMotion = std::getenv("WINSHIPPING_BOX_DEBUG_MOTION") != nullptr;
     std::vector<TargetUpdate> updates(targets.size());
     std::vector<ReadRequest> reads;
-    reads.reserve(targets.size() * 3);
+    reads.reserve(targets.size() * (diagnoseMotion ? 3 : 2));
     for (std::size_t index = 0; index < targets.size(); ++index) {
-        if (plausiblePointer(targets[index].root))
-            addRead(reads, targets[index].root + Offsets::SceneComponentRelativeLocation,
-                    updates[index].location);
-        if (plausiblePointer(targets[index].mesh))
-            addRead(reads, targets[index].mesh + Offsets::SkeletalMeshComponentToWorld,
-                    updates[index].meshWorld);
-        if (plausiblePointer(targets[index].mesh))
-            addRead(reads, targets[index].mesh + Offsets::PrimitiveComponentLastRenderTime,
-                    updates[index].lastRenderTime);
+        if (plausiblePointer(targets[index].root)) addRead(reads, targets[index].root + Offsets::SceneComponentWorldLocation, updates[index].location);
+        if (diagnoseMotion && plausiblePointer(targets[index].mesh)) addRead(reads, targets[index].mesh + Offsets::SkeletalMeshComponentToWorld, updates[index].meshWorld);
+        if (plausiblePointer(targets[index].mesh)) addRead(reads, targets[index].mesh + Offsets::PrimitiveComponentLastRenderTimeOnScreen, updates[index].lastRenderTime);
     }
     const bool readsSucceeded = runReads(memory, reads);
-    if (!readsSucceeded) return false;
+    if (!readsSucceeded) {
+        for (std::size_t index = 0; index < targets.size(); ++index) {
+            if (plausiblePointer(targets[index].root)) {
+                const auto location = read<Vector3>(memory, targets[index].root + Offsets::SceneComponentWorldLocation);
+                updates[index].location = location.value_or(invalidWorldLocation());
+            }
+            if (diagnoseMotion && plausiblePointer(targets[index].mesh)) {
+                const auto meshWorld = read<Transform>(memory, targets[index].mesh + Offsets::SkeletalMeshComponentToWorld);
+                updates[index].meshWorld = meshWorld.value_or(Transform{});
+            }
+            if (plausiblePointer(targets[index].mesh)) {
+                const auto lastRenderTime = read<float>(memory, targets[index].mesh + Offsets::PrimitiveComponentLastRenderTimeOnScreen);
+                updates[index].lastRenderTime = lastRenderTime.value_or(std::numeric_limits<float>::lowest());
+            }
+        }
+    }
     for (std::size_t index = 0; index < targets.size(); ++index) {
         const TargetUpdate& update = updates[index];
-        const bool validRoot = std::isfinite(update.location.x) &&
-            std::isfinite(update.location.y) && std::isfinite(update.location.z);
-        const bool validMesh = plausibleTransform(update.meshWorld);
+        const bool validRoot = plausibleWorldLocation(update.location);
+        const bool validMesh = diagnoseMotion && plausibleTransform(update.meshWorld);
+        targets[index].anchorValid = validRoot;
         if (diagnoseMotion && (validRoot || validMesh)) {
             MotionSample& previous = previousMotion[targets[index].actor];
             if (previous.initialized) {
@@ -1627,30 +1500,13 @@ bool refreshPlayerBoxTargets(GuestProcess& memory,
             if (validMesh) previous.mesh = update.meshWorld.translation;
             previous.initialized = true;
         }
-        if (validMesh) {
-            const Vector3 localMeshToRoot{
-                targets[index].meshLocalToRootX,
-                targets[index].meshLocalToRootY,
-                targets[index].meshLocalToRootZ
-            };
-            const auto worldMeshToRoot = meshWorldVector(
-                update.meshWorld, localMeshToRoot);
-            if (worldMeshToRoot.has_value()) {
-                targets[index].rootX = update.meshWorld.translation.x + worldMeshToRoot->x;
-                targets[index].rootY = update.meshWorld.translation.y + worldMeshToRoot->y;
-                targets[index].rootZ = update.meshWorld.translation.z + worldMeshToRoot->z;
-            } else if (validRoot) {
-                targets[index].rootX = update.location.x;
-                targets[index].rootY = update.location.y;
-                targets[index].rootZ = update.location.z;
-            }
-        } else if (validRoot) {
+        if (validRoot) {
             targets[index].rootX = update.location.x;
             targets[index].rootY = update.location.y;
             targets[index].rootZ = update.location.z;
         }
-        targets[index].visible = std::isfinite(update.lastRenderTime) &&
-            std::isfinite(worldSeconds) &&
+        targets[index].visible = Winshipping::Math::isFinite(update.lastRenderTime) &&
+            Winshipping::Math::isFinite(worldSeconds) &&
             worldSeconds - static_cast<double>(update.lastRenderTime) <= 0.06;
     }
     if (diagnoseMotion) {
@@ -1675,6 +1531,7 @@ bool refreshPlayerBoxTargets(GuestProcess& memory,
 std::string_view boxProjectionFailureName(BoxProjectionFailure failure) {
     switch (failure) {
         case BoxProjectionFailure::None: return "none";
+        case BoxProjectionFailure::AnchorUnavailable: return "anchor-unavailable";
         case BoxProjectionFailure::CameraUnavailable: return "camera-unavailable";
         case BoxProjectionFailure::BehindCamera: return "behind-camera";
         case BoxProjectionFailure::InvalidProjection: return "invalid-projection";
@@ -1684,13 +1541,18 @@ std::string_view boxProjectionFailureName(BoxProjectionFailure failure) {
     return "unknown";
 }
 
-std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& targets, std::uint16_t screenWidth, std::uint16_t screenHeight, BoxProjectionDebug* debug) {
+std::vector<PlayerBox> projectPlayerBoxes(ProcessMemory& memory, const ActorSnapshot& snapshot, const std::vector<PlayerBoxTarget>& targets, std::uint16_t screenWidth, std::uint16_t screenHeight, BoxProjectionDebug* debug) {
     struct SmoothedExtent {
         double halfWidth;
         double halfHeight;
         std::chrono::steady_clock::time_point updated;
     };
     static std::unordered_map<std::uint64_t, SmoothedExtent> smoothedExtents;
+    static std::uint64_t cachedEpoch = 0;
+    if (cachedEpoch != sessionEpoch) {
+        smoothedExtents.clear();
+        cachedEpoch = sessionEpoch;
+    }
     constexpr double capsuleHalfHeight = 90.0;
     constexpr double capsuleRadius = 42.0;
     constexpr double smoothingTimeSeconds = 0.020;
@@ -1698,7 +1560,7 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
     std::vector<PlayerBox> boxes;
     const auto camera = readCamera(memory, snapshot);
     if (debug != nullptr) {
-        debug->cameraValid = camera.has_value() && std::isfinite(camera->fov);
+        debug->cameraValid = camera.has_value() && Winshipping::Math::isFinite(camera->fov) && camera->fov >= 20.0 && camera->fov <= 170.0;
         debug->targetCount = targets.size();
         debug->projectedCount = 0;
         debug->players.clear();
@@ -1712,7 +1574,7 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
             debug->cameraFov = camera->fov;
         }
     }
-    if (!camera.has_value() || !std::isfinite(camera->fov)) {
+    if (!camera.has_value() || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) {
         if (debug != nullptr) {
             for (const PlayerBoxTarget& candidate : targets) {
                 debug->players.push_back(PlayerBoxDebug{
@@ -1732,27 +1594,27 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
         PlayerBoxDebug playerDebug{
             candidate.actor, candidate.root, candidate.mesh,
             candidate.rootX, candidate.rootY, candidate.rootZ,
-            std::numeric_limits<double>::infinity(), candidate.visible,
+            std::numeric_limits<double>::max(), candidate.visible,
             false, BoxProjectionFailure::None, {}};
-        double rawLeft = std::numeric_limits<double>::infinity();
-        double rawTop = std::numeric_limits<double>::infinity();
-        double rawRight = -std::numeric_limits<double>::infinity();
-        double rawBottom = -std::numeric_limits<double>::infinity();
+        if (!candidate.anchorValid) {
+            playerDebug.failure = BoxProjectionFailure::AnchorUnavailable;
+            if (debug != nullptr) debug->players.push_back(playerDebug);
+            continue;
+        }
+        double rawLeft = std::numeric_limits<double>::max();
+        double rawTop = std::numeric_limits<double>::max();
+        double rawRight = -std::numeric_limits<double>::max();
+        double rawBottom = -std::numeric_limits<double>::max();
         bool projected = true;
         bool behindCamera = false;
         for (const double zOffset : {-capsuleHalfHeight, capsuleHalfHeight}) {
             for (const double xOffset : {-capsuleRadius, capsuleRadius}) {
                 for (const double yOffset : {-capsuleRadius, capsuleRadius}) {
-                    double depth = std::numeric_limits<double>::quiet_NaN();
-                    const auto point = worldToScreen(
-                        Vector3{candidate.rootX + xOffset,
-                                candidate.rootY + yOffset,
-                                candidate.rootZ + zOffset},
-                        *camera, screenWidth, screenHeight, &depth);
-                    if (std::isfinite(depth))
-                        playerDebug.minimumDepth = std::min(playerDebug.minimumDepth, depth);
+                    std::optional<double> depth;
+                    const auto point = worldToScreen(Vector3{candidate.rootX + xOffset, candidate.rootY + yOffset, candidate.rootZ + zOffset}, *camera, screenWidth, screenHeight, &depth);
+                    if (depth.has_value() && Winshipping::Math::isFinite(*depth)) playerDebug.minimumDepth = std::min(playerDebug.minimumDepth, *depth);
                     if (!point.has_value()) {
-                        if (std::isfinite(depth) && depth <= 1.0) behindCamera = true;
+                        if (depth.has_value() && Winshipping::Math::isFinite(*depth) && *depth <= 1.0) behindCamera = true;
                         projected = false;
                         break;
                     }
@@ -1777,7 +1639,7 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
         const double centerY = (rawTop + rawBottom) * 0.5;
         const double rawHalfWidth = (rawRight - rawLeft) * 0.5;
         const double rawHalfHeight = (rawBottom - rawTop) * 0.5;
-        if (!std::isfinite(rawHalfWidth) || !std::isfinite(rawHalfHeight) ||
+        if (!Winshipping::Math::isFinite(rawHalfWidth) || !Winshipping::Math::isFinite(rawHalfHeight) ||
             rawHalfWidth < 2.0 || rawHalfHeight < 4.0 ||
             rawHalfHeight > static_cast<double>(screenHeight)) {
             playerDebug.failure = BoxProjectionFailure::InvalidExtent;
@@ -1810,14 +1672,7 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
         const double clippedTop = std::clamp(top, 0.0, static_cast<double>(screenHeight - 1));
         const double clippedRight = std::clamp(right, clippedLeft + 1.0, static_cast<double>(screenWidth));
         const double clippedBottom = std::clamp(bottom, clippedTop + 1.0, static_cast<double>(screenHeight));
-        const PlayerBox box{
-            candidate.actor,
-            static_cast<std::uint16_t>(std::lround(clippedLeft)),
-            static_cast<std::uint16_t>(std::lround(clippedTop)),
-            static_cast<std::uint16_t>(std::max(1.0, std::round(clippedRight - clippedLeft))),
-            static_cast<std::uint16_t>(std::max(1.0, std::round(clippedBottom - clippedTop))),
-            candidate.visible
-        };
+        const PlayerBox box{candidate.actor, static_cast<std::uint16_t>(std::lround(clippedLeft)), static_cast<std::uint16_t>(std::lround(clippedTop)), static_cast<std::uint16_t>(std::max(1.0, std::round(clippedRight - clippedLeft))), static_cast<std::uint16_t>(std::max(1.0, std::round(clippedBottom - clippedTop))), candidate.visible, candidate.downed};
         boxes.push_back(box);
         if (debug != nullptr) {
             playerDebug.projected = true;
@@ -1835,92 +1690,7 @@ std::vector<PlayerBox> projectPlayerBoxes(GuestProcess& memory, const ActorSnaps
     return boxes;
 }
 
-HighlightResult updatePlayerHighlights(GuestProcess& memory, const ActorSnapshot& snapshot, bool enabled, bool ignoreTeams) {
-    HighlightResult result{};
-    if (!enabled && cachedHighlights.empty()) return result;
-    std::unordered_set<std::uint64_t> eligiblePawns;
-    const std::uint8_t localTeam = snapshot.localTeam;
-
-    if (enabled) {
-        eligiblePawns.reserve(snapshot.positions.size());
-        for (const ActorPosition& candidate : snapshot.positions) {
-            if (candidate.actor == snapshot.localPawn) continue;
-            if (!ignoreTeams && localTeam != 0xFF && candidate.team != 0xFF && candidate.team == localTeam) continue;
-            eligiblePawns.insert(candidate.actor);
-        }
-    }
-    result.eligible = eligiblePawns.size();
-
-    for (auto iterator = cachedHighlights.begin(); iterator != cachedHighlights.end();) {
-        const auto eligible = eligiblePawns.find(iterator->first);
-        if (eligible != eligiblePawns.end()) {
-            const auto component = read<std::uint64_t>(memory, iterator->first + Offsets::PlayerPawnCustomDepthComponent);
-            const auto mesh = read<std::uint64_t>(memory, iterator->first + Offsets::PlayerPawnMesh);
-            if (component.has_value() && *component == iterator->second.component && mesh.has_value() && *mesh == iterator->second.mesh) {
-                if (!applyCachedHighlight(memory, iterator->second)) ++result.failed;
-                ++iterator;
-                continue;
-            }
-        }
-        if (restoreCachedHighlight(memory, iterator->first, iterator->second)) ++result.restored;
-        else ++result.failed;
-        iterator = cachedHighlights.erase(iterator);
-    }
-
-    for (const std::uint64_t pawn : eligiblePawns) {
-        if (cachedHighlights.find(pawn) != cachedHighlights.end()) continue;
-        const auto component = read<std::uint64_t>(memory, pawn + Offsets::PlayerPawnCustomDepthComponent);
-        if (!component.has_value() || !plausiblePointer(*component)) {
-            ++result.failed;
-            continue;
-        }
-        const auto componentClass = read<std::uint64_t>(memory, *component + Offsets::ObjectClass);
-        const auto componentFlags = read<std::uint8_t>(memory, *component + Offsets::CustomDepthEnabledFlags);
-        const auto original = read<HighlightingData>(memory, *component + Offsets::CustomDepthDefaultHighlightingData);
-        const auto mesh = read<std::uint64_t>(memory, pawn + Offsets::PlayerPawnMesh);
-        if (!componentClass.has_value() || !plausiblePointer(*componentClass) || !componentFlags.has_value() || !original.has_value() || !mesh.has_value() || !plausiblePointer(*mesh)) {
-            ++result.failed;
-            continue;
-        }
-        if (cachedHighlightComponentClass == 0) cachedHighlightComponentClass = *componentClass;
-        if (*componentClass != cachedHighlightComponentClass) {
-            ++result.failed;
-            continue;
-        }
-
-        const HighlightingData applied = playerHighlight(*original);
-        const auto meshFlags = read<std::uint8_t>(memory, *mesh + Offsets::PrimitiveRenderCustomDepthFlags);
-        const auto meshStencil = read<std::int32_t>(memory, *mesh + Offsets::PrimitiveCustomDepthStencilValue);
-        if (!meshFlags.has_value() || !meshStencil.has_value()) {
-            ++result.failed;
-            continue;
-        }
-        const std::uint8_t appliedComponentFlags = *componentFlags | CustomDepthEnabledMask;
-        const std::uint8_t appliedMeshFlags = *meshFlags | RenderCustomDepthMask;
-        const CachedHighlight cached{*component, *componentFlags, appliedComponentFlags, *original, applied, *mesh, *meshFlags, appliedMeshFlags, *meshStencil};
-        if (!applyCachedHighlight(memory, cached)) {
-            restoreCachedHighlight(memory, pawn, cached);
-            ++result.failed;
-            continue;
-        }
-        cachedHighlights.emplace(pawn, cached);
-        ++result.applied;
-    }
-    result.active = cachedHighlights.size();
-    return result;
-}
-
-HighlightResult restorePlayerHighlights(GuestProcess& memory) {
-    HighlightResult result{};
-    for (const auto& [pawn, cached] : cachedHighlights) {
-        if (restoreCachedHighlight(memory, pawn, cached)) ++result.restored;
-        else ++result.failed;
-    }
-    cachedHighlights.clear();
-    return result;
-}
-
-bool clearAimOffsets(GuestProcess& memory, std::uint64_t world) {
+bool clearAimOffsets(ProcessMemory& memory, std::uint64_t world) {
     const auto gameInstance = read<std::uint64_t>(memory, world + Offsets::WorldOwningGameInstance);
     if (!gameInstance.has_value() || !plausiblePointer(*gameInstance)) return false;
     const auto localPlayers = read<RemoteArray>(memory, *gameInstance + Offsets::GameInstanceLocalPlayers);
@@ -1932,8 +1702,8 @@ bool clearAimOffsets(GuestProcess& memory, std::uint64_t world) {
     return write(memory, *controller + Offsets::PlayerControllerRotationInput, Rotator{});
 }
 
-std::vector<BoneSnapshot> probeBones(GuestProcess& memory, const ActorSnapshot& snapshot) {
-    constexpr std::array<int, 17> sampleIndices{0, 3, 9, 10, 11, 38, 39, 40, 66, 67, 71, 72, 75, 78, 79, 82, 110};
+std::vector<BoneSnapshot> probeBones(ProcessMemory& memory, const ActorSnapshot& snapshot) {
+    constexpr std::array<std::uint64_t, 2> arrayOffsets{Offsets::SkeletalMeshBoneArray, Offsets::SkeletalMeshBoneArrayCache};
     std::vector<BoneSnapshot> snapshots;
     for (const ActorPosition& actor : snapshot.positions) {
         const auto mesh = read<std::uint64_t>(memory, actor.actor + Offsets::PlayerPawnMesh);
@@ -1941,38 +1711,119 @@ std::vector<BoneSnapshot> probeBones(GuestProcess& memory, const ActorSnapshot& 
         const auto componentToWorld = read<Transform>(memory, *mesh + Offsets::SkeletalMeshComponentToWorld);
         if (!componentToWorld.has_value() || !plausibleTransform(*componentToWorld)) continue;
 
-        struct Candidate {
-            std::uint64_t address;
-            BoneArraySource source;
-            std::int32_t count;
-        };
-        std::vector<Candidate> candidates;
-        const auto primary = read<std::uint64_t>(memory, *mesh + Offsets::SkeletalMeshBoneArray);
-        if (primary.has_value() && plausiblePointer(*primary)) candidates.push_back(Candidate{*primary, BoneArraySource::Primary, 0});
-        const auto cache = read<std::uint64_t>(memory, *mesh + Offsets::SkeletalMeshBoneArrayCache);
-        if (cache.has_value() && plausiblePointer(*cache)) candidates.push_back(Candidate{*cache, BoneArraySource::Cache, 0});
-
-        for (std::size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex) {
-            const Candidate& candidate = candidates[candidateIndex];
-            bool duplicate = false;
-            for (std::size_t earlier = 0; earlier < candidateIndex; ++earlier) {
-                if (candidates[earlier].address == candidate.address) duplicate = true;
-            }
-            if (duplicate) continue;
-
-            BoneSnapshot boneSnapshot{actor.actor, *mesh, candidate.address, candidate.source, candidate.count, actor.x, actor.y, actor.z, {}};
+        std::uint64_t previousArray = 0;
+        for (std::size_t slot = 0; slot < arrayOffsets.size(); ++slot) {
+            const auto pose = read<RemoteArray>(memory, *mesh + arrayOffsets[slot]);
+            if (!pose.has_value() || pose->data == previousArray) continue;
+            const auto profile = meshBoneProfile(memory, *mesh, *pose);
+            if (!profile.has_value()) continue;
+            std::array<int, 17> sampleIndices{};
+            std::copy(profile->joints.begin(), profile->joints.end(), sampleIndices.begin() + 1);
+            const auto source = slot == 0 ? BoneArraySource::Primary : BoneArraySource::Cache;
+            BoneSnapshot boneSnapshot{actor.actor, *mesh, pose->data, source, pose->count, actor.x, actor.y, actor.z, {}};
             for (const int index : sampleIndices) {
-                if (candidate.count > 0 && index >= candidate.count) continue;
-                const auto position = boneWorldPosition(memory, candidate.address, index, *componentToWorld);
+                if (index < 0 || index >= pose->count) continue;
+                const auto position = boneWorldPosition(memory, pose->data, index, *componentToWorld);
                 if (!position.has_value()) continue;
                 const double distance = std::hypot(std::hypot(position->x - actor.x, position->y - actor.y), position->z - actor.z);
-                if (!std::isfinite(distance) || distance > 1000.0) continue;
+                if (!Winshipping::Math::isFinite(distance) || distance > 1000.0) continue;
                 boneSnapshot.positions.push_back(BonePosition{index, position->x, position->y, position->z});
             }
+            const auto verified = read<RemoteArray>(memory, *mesh + arrayOffsets[slot]);
+            if (!verified.has_value() || !samePoseArray(*pose, *verified)) continue;
+            previousArray = pose->data;
             if (!boneSnapshot.positions.empty()) snapshots.push_back(std::move(boneSnapshot));
         }
     }
     return snapshots;
+}
+
+std::vector<PlayerSkeleton> playerSkeletons(ProcessMemory& memory, const std::vector<PlayerBoxTarget>& targets) {
+    constexpr std::array<std::uint64_t, 2> arrayOffsets{Offsets::SkeletalMeshBoneArray, Offsets::SkeletalMeshBoneArrayCache};
+    std::vector<PlayerSkeleton> skeletons;
+    skeletons.reserve(targets.size());
+    for (const PlayerBoxTarget& target : targets) {
+        if (!target.anchorValid || !plausiblePointer(target.actor) || !plausiblePointer(target.mesh)) continue;
+        const auto mesh = read<std::uint64_t>(memory, target.actor + Offsets::PlayerPawnMesh);
+        if (!mesh.has_value() || *mesh != target.mesh) continue;
+        const auto component = read<Transform>(memory, target.mesh + Offsets::SkeletalMeshComponentToWorld);
+        if (!component.has_value() || !plausibleTransform(*component)) continue;
+        for (const std::uint64_t offset : arrayOffsets) {
+            const auto header = read<RemoteArray>(memory, target.mesh + offset);
+            if (!header.has_value()) continue;
+            const auto profile = meshBoneProfile(memory, target.mesh, *header);
+            if (!profile.has_value()) continue;
+            const auto& indices = profile->joints;
+            if (std::any_of(indices.begin(), indices.end(), [&header](int index) { return index < 0 || index >= header->count; })) continue;
+            std::array<Transform, 16> transforms{};
+            std::vector<ReadRequest> reads;
+            reads.reserve(indices.size());
+            for (std::size_t index = 0; index < indices.size(); ++index) addRead(reads, header->data + static_cast<std::uint64_t>(indices[index]) * sizeof(Transform), transforms[index]);
+            if (!runReads(memory, reads)) continue;
+            const auto verified = read<RemoteArray>(memory, target.mesh + offset);
+            if (!verified.has_value() || !samePoseArray(*header, *verified)) continue;
+            const auto verifiedComponent = read<Transform>(memory, target.mesh + Offsets::SkeletalMeshComponentToWorld);
+            if (!verifiedComponent.has_value() || !plausibleTransform(*verifiedComponent)) continue;
+            const double componentMotion = std::hypot(std::hypot(component->translation.x - verifiedComponent->translation.x, component->translation.y - verifiedComponent->translation.y), component->translation.z - verifiedComponent->translation.z);
+            const double rotationDot = std::abs(component->rotation.x * verifiedComponent->rotation.x + component->rotation.y * verifiedComponent->rotation.y + component->rotation.z * verifiedComponent->rotation.z + component->rotation.w * verifiedComponent->rotation.w);
+            if (!Winshipping::Math::isFinite(componentMotion) || componentMotion > 10.0 || !Winshipping::Math::isFinite(rotationDot) || rotationDot < 0.95) continue;
+            PlayerSkeleton skeleton{};
+            skeleton.actor = target.actor;
+            skeleton.mesh = target.mesh;
+            skeleton.visible = target.visible;
+            skeleton.downed = target.downed;
+            bool valid = true;
+            for (std::size_t index = 0; index < indices.size(); ++index) {
+                const Transform& bone = transforms[index];
+                if (!plausibleTransform(bone)) {
+                    valid = false;
+                    break;
+                }
+                const Vector3 scaled{bone.translation.x * component->scale.x, bone.translation.y * component->scale.y, bone.translation.z * component->scale.z};
+                const Vector3 rotated = rotateVector(component->rotation, scaled);
+                const Vector3 world{rotated.x + component->translation.x, rotated.y + component->translation.y, rotated.z + component->translation.z};
+                const double fromRoot = std::hypot(std::hypot(world.x - target.rootX, world.y - target.rootY), world.z - target.rootZ);
+                if (!Winshipping::Math::isFinite(fromRoot) || fromRoot > 350.0) {
+                    valid = false;
+                    break;
+                }
+                skeleton.joints[index] = BonePosition{indices[index], world.x, world.y, world.z};
+            }
+            if (!valid || skeleton.joints[3].z < skeleton.joints[0].z + 35.0 || skeleton.joints[3].z > skeleton.joints[0].z + 250.0) continue;
+            skeletons.push_back(std::move(skeleton));
+            break;
+        }
+    }
+    return skeletons;
+}
+
+std::vector<SkeletonLine> projectPlayerSkeletons(ProcessMemory& memory, const ActorSnapshot& snapshot, const std::vector<PlayerSkeleton>& skeletons, std::uint16_t screenWidth, std::uint16_t screenHeight) {
+    constexpr std::array<std::pair<std::size_t, std::size_t>, 15> links{{{0, 1}, {1, 2}, {2, 3}, {2, 4}, {4, 5}, {5, 6}, {2, 7}, {7, 8}, {8, 9}, {0, 10}, {10, 11}, {11, 12}, {0, 13}, {13, 14}, {14, 15}}};
+    std::vector<SkeletonLine> lines;
+    const auto camera = readCamera(memory, snapshot);
+    if (!camera.has_value() || !Winshipping::Math::isFinite(camera->fov) || camera->fov < 20.0 || camera->fov > 170.0) return lines;
+    lines.reserve(skeletons.size() * links.size());
+    for (const PlayerSkeleton& skeleton : skeletons) {
+        std::array<std::optional<std::pair<double, double>>, 16> projected{};
+        for (std::size_t index = 0; index < skeleton.joints.size(); ++index) {
+            const BonePosition& joint = skeleton.joints[index];
+            projected[index] = worldToScreen(Vector3{joint.x, joint.y, joint.z}, *camera, screenWidth, screenHeight);
+        }
+        for (const auto& [start, end] : links) {
+            if (!projected[start].has_value() || !projected[end].has_value()) continue;
+            const BonePosition& first = skeleton.joints[start];
+            const BonePosition& second = skeleton.joints[end];
+            const double length = std::hypot(std::hypot(first.x - second.x, first.y - second.y), first.z - second.z);
+            if (!Winshipping::Math::isFinite(length) || length < 0.5 || length > 140.0) continue;
+            const auto& firstScreen = *projected[start];
+            const auto& secondScreen = *projected[end];
+            const double limitX = static_cast<double>(screenWidth) * 3.0;
+            const double limitY = static_cast<double>(screenHeight) * 3.0;
+            if (std::abs(firstScreen.first) > limitX || std::abs(secondScreen.first) > limitX || std::abs(firstScreen.second) > limitY || std::abs(secondScreen.second) > limitY) continue;
+            lines.push_back(SkeletonLine{static_cast<int>(std::lround(firstScreen.first)), static_cast<int>(std::lround(firstScreen.second)), static_cast<int>(std::lround(secondScreen.first)), static_cast<int>(std::lround(secondScreen.second)), skeleton.visible, skeleton.downed});
+        }
+    }
+    return lines;
 }
 
 }

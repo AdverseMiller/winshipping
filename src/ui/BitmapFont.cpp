@@ -1,20 +1,28 @@
 #include "ui/BitmapFont.hpp"
 
-// Public-domain IBM-derived basic Latin bitmap data by Daniel Hepper.
-#include "font8x8_basic.h"
+#include "ui/MenuFontData.hpp"
 
 namespace Vancar::Ui {
+namespace {
 
-std::uint8_t bitmapGlyphRow(char character, unsigned row) {
-    if (row >= BitmapGlyphHeight)
-        return 0;
-    const auto code = static_cast<unsigned char>(character);
-    const unsigned printable = code >= 32 && code <= 126 ? code : static_cast<unsigned>('?');
-    return static_cast<std::uint8_t>(font8x8_basic[printable][row / 2]);
+unsigned glyphIndex(char character) {
+    const unsigned code = static_cast<unsigned char>(character);
+    return code >= MenuFontData::First && code <= MenuFontData::Last ? code - MenuFontData::First : static_cast<unsigned>('?' - MenuFontData::First);
 }
 
-int bitmapTextWidth(std::string_view text, unsigned scale) {
-    return static_cast<int>(text.size() * BitmapGlyphAdvance * scale);
 }
 
-} // namespace Vancar::Ui
+std::uint8_t bitmapGlyphAlpha(char character, unsigned row, unsigned column) {
+    if (row >= BitmapGlyphHeight || column >= BitmapGlyphWidth) return 0;
+    return MenuFontData::Pixels[(glyphIndex(character) * BitmapGlyphHeight + row) * BitmapGlyphWidth + column];
+}
+
+int bitmapGlyphAdvance(char character) { return MenuFontData::Advances[glyphIndex(character)]; }
+
+int bitmapTextWidth(std::string_view value, unsigned scale) {
+    int width = 0;
+    for (char character : value) width += bitmapGlyphAdvance(character);
+    return width * static_cast<int>(scale);
+}
+
+}

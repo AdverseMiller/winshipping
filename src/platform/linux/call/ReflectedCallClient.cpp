@@ -52,7 +52,11 @@ bool ReflectedCallClient::invoke(ProcessMemory& memory, const ReflectedCallReque
     if (!preflightReflectedCall(memory, context_, request, plan, error)) {
         std::string refreshError;
         if (!refreshTaskMappings(context_, refreshError)) { error += "; mapping refresh failed: " + refreshError; return false; }
-        if (!preflightReflectedCall(memory, context_, request, plan, error)) return false;
+        bool validated{};
+        for (unsigned attempt = 0; attempt < 3; ++attempt) {
+            if (preflightReflectedCall(memory, context_, request, plan, error)) { validated = true; break; }
+        }
+        if (!validated) return false;
     }
     result.preflightNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - preflightStart).count();
     result.plan = plan;
@@ -108,7 +112,7 @@ bool ReflectedCallClient::invoke(ProcessMemory& memory, const ReflectedCallReque
     result.injectedNs = command.injected_ns;
     result.completedNs = command.completed_ns;
     if (command.stage != WS_CALL_DONE || command.status || command.entry_disable_status || command.return_disable_status) {
-        error = "call did not complete successfully";
+        error = std::string("call did not complete successfully; stage=") + callStageName(command.stage) + " status=" + std::to_string(command.status) + " entry_disable=" + std::to_string(command.entry_disable_status) + " return_disable=" + std::to_string(command.return_disable_status);
         if (command.stage == WS_CALL_STALLED || command.status == -ETIMEDOUT) {
             CallDeviceSnapshot snapshot{};
             std::string statusError;

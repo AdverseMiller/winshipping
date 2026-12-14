@@ -5,14 +5,11 @@
 
 namespace Vancar::Ui {
 
-// The source artwork is the public-domain IBM 8x8 set, expanded vertically to
-// the traditional 8x16 console proportions.  The extra tracking pixel keeps
-// adjacent glyphs legible on high-resolution scanouts.
-constexpr int BitmapGlyphWidth = 8;
-constexpr int BitmapGlyphHeight = 16;
-constexpr int BitmapGlyphAdvance = 9;
+constexpr int BitmapGlyphWidth = 18;
+constexpr int BitmapGlyphHeight = 20;
 
-std::uint8_t bitmapGlyphRow(char character, unsigned row);
+std::uint8_t bitmapGlyphAlpha(char character, unsigned row, unsigned column);
+int bitmapGlyphAdvance(char character);
 int bitmapTextWidth(std::string_view text, unsigned scale = 1);
 
 } // namespace Vancar::Ui

@@ -3,6 +3,7 @@
 #include "platform/linux/call/ReflectedFunctionResolver.hpp"
 #include "platform/linux/memory/LinuxDirectMemory.hpp"
 
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -10,7 +11,9 @@ namespace Winshipping::Linux::Call {
 
 using Memory = Platform::Linux::LinuxDirectMemory;
 
-struct CallBridge::Impl {
+namespace {
+
+struct BridgeState {
     CallContext context;
     std::unique_ptr<Memory> memory;
     std::optional<ReflectedCallClient> client;
@@ -60,15 +63,25 @@ struct CallBridge::Impl {
     }
 };
 
-CallBridge::CallBridge() : impl_(std::make_unique<Impl>()) {}
-CallBridge::~CallBridge() = default;
-
-void CallBridge::setContext(CallContext context) {
-    if (context.pid == impl_->context.pid && context.processStartTime == impl_->context.processStartTime && context.imageBase == impl_->context.imageBase && context.world == impl_->context.world) return;
-    impl_->reset();
-    impl_->context = context;
+BridgeState& state() {
+    static BridgeState instance;
+    return instance;
 }
 
-CallResponse CallBridge::Execute(std::uint64_t object, std::string_view ownerName, std::string_view functionName, const std::vector<std::uint8_t>& parameters, std::uint64_t objectSlot, std::uint32_t timeoutMs) { return impl_->Execute(object, ownerName, functionName, parameters, objectSlot, timeoutMs); }
+
+}
+
+namespace bridge {
+
+void SetContext(CallContext context) {
+    auto& current = state();
+    if (context.pid == current.context.pid && context.processStartTime == current.context.processStartTime && context.imageBase == current.context.imageBase && context.world == current.context.world) return;
+    current.reset();
+    current.context = context;
+}
+
+CallResponse Execute(std::uint64_t object, std::string_view ownerName, std::string_view functionName, const std::vector<std::uint8_t>& parameters, std::uint64_t objectSlot, std::uint32_t timeoutMs) { return state().Execute(object, ownerName, functionName, parameters, objectSlot, timeoutMs); }
+
+}
 
 }

@@ -1,0 +1,22 @@
+# ShellUI retained texture update test
+
+The PS4 ShellUI menu originally loaded four 960×540 PNG textures and called `Texture2D.SetPixels(int, Image)` for each changed tile. Repeated menu navigation eventually made `ScePsmResourceHeap` reject new 2,073,600-byte allocations. The displayed panel then stopped updating. Keeping the `ImageBox` and `Texture2D` objects alive did not prevent that allocation pressure.
+
+The shipped Core API also exposes `Texture2D.SetPixels(int, UnmanagedBuffer)`. A separate diagnostic tested that overload with one 256×128 RGBA texture and a fixed native 131,072-byte pixel buffer. The first version constructed `ImageAsset(Texture)` directly. ShellUI rejected it before any upload: KLog reported `AssetManager(SceUIDefaultAssetManager) is out of memory, 131072/0`. The hook restored, and the mapped PSM heap stayed unchanged. The failure was the default asset manager's zero-byte budget, not a result from `SetPixels`.
+
+The corrected diagnostic created a byte-verified transparent PNG seed in ShellUI's `/Temp`, loaded it through a dedicated 8 MiB `AssetManager`, obtained the retained `Texture2D`, and changed the same native buffer before each `SetPixels(int, UnmanagedBuffer)` call. It stopped after 120 successful uploads at a 10 Hz target rate, removed its `ImageBox`, released Mono roots, and restored the checked `Application.Update` hook. Two runs completed:
+
+| Run | Successful uploads | Upload failures | First upload | Last upload | Peak upload | Mapped `ScePsmResourceHeap` before/during/after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial file-backed run | 120 | 0 | 159 µs | 77 µs | 171 µs | 12 maps, 90,112,000 bytes |
+| Visual rerun | 120 | 0 | 53 µs | 127 µs | 367 µs | 12 maps, 90,112,000 bytes |
+
+The user saw the bar move smoothly without flicker in the rerun. Both runs ended with `cleanupPending=0`, and a read-only comparison of the 16-byte hook entry before and after showed the original GoldHEN jump restored. the current target PID 66 and ShellUI PID 42 stayed running.
+
+These observations establish a working small-texture update path and no growth in mapped PSM heap segments during either run. They do not prove that PSM performed zero internal allocations or that full-menu updates will behave the same way.
+
+The later full 1920×1080 Winshipping menu used retained textures and the `SetPixels(int, UnmanagedBuffer)` path. The user confirmed that the complete menu remained visible and responsive without flicker or a freeze during about 30 seconds of category navigation. Just before that build was replaced, a read-only counter sample recorded 7,237 cumulative frames built and 7,194 applied, `render_result=0`, `upload_result=0`, and `pad_result=0`. Its last observed build took 1,965 µs, with a 27,619 µs observed peak; the last upload took 9,894 µs, with a 37,573 µs observed peak. Separate before/after process-map probes found 12 `ScePsmResourceHeap` maps totaling 90,112,000 bytes on both sides. These counters and maps do not establish a sustained frame rate or rule out transient internal allocations. They do show that the full menu can update without the earlier observed mapped-heap growth and disappearing panel in this bounded live run.
+
+The ShellUI menu now loads `/data/GoldHEN/winshipping/config.ini` before opening, passes its effective settings to the read-only scanner, and saves changes after a 500 ms quiet period. A pending change is flushed at shutdown. The first live writer failed because OpenOrbis `fchown` is an `ENOSYS` stub; it left the existing config intact. The corrected PS4 writer uses direct file syscalls to preserve the existing owner and mode 0600, verifies the temporary file, syncs it, then renames it over the config. Host tests cover failed ownership and mode calls, load, save, reload, refresh-rate capping, permissions, and retry behavior. On the console, KLog recorded a successful save and a subsequent load with zero warnings; the FTP listing still showed owner 1 and mode 0600. The user confirmed that Show FOV circle stayed enabled and visible after the clean ShellUI reload.
+
+Reproduce the bounded diagnostic with [the diagnostic build instructions](../src/platform/ps4/display/shell/diag/README.md) and sample its counters with [the read-only monitor](../tools/ps4_shell_texture_monitor.py). The diagnostic is separate from the production menu and does not read the current target memory.

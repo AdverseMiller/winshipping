@@ -1,4 +1,4 @@
-#include "input/EvdevMouse.hpp"
+#include "platform/pc/input/EvdevMouse.hpp"
 #include "input/MouseMotion.hpp"
 
 #include <algorithm>

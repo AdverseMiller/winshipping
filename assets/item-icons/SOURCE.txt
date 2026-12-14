@@ -1,0 +1,3 @@
+Sources: https://fortnite.gs/weapons/, https://fortnite.gs/items/, https://fortnite.gs/loot/battle-royale/
+Icons: source.gs CDN URLs in catalog.tsv; game artwork belongs to Epic Games.
+Format: 40x40 RGBA, row-major bytes.

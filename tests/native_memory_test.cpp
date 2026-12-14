@@ -1,11 +1,16 @@
-#include "memory/Dtb.hpp"
-#include "memory/NativeMemory.hpp"
+#include "platform/pc/memory/Dtb.hpp"
+#include "memory/GuestAddress.hpp"
+#include "platform/pc/memory/NativeMemory.hpp"
 
 #include <cstdint>
 #include <iostream>
 #include <limits>
 
 int main() {
+    if (!Winshipping::Memory::plausibleUserAddress(0x7ff75be174caULL)) return 1;
+    if (Winshipping::Memory::plausibleUserPointer(0x7ff75be174caULL)) return 1;
+    if (!Winshipping::Memory::plausibleUserPointer(0x7ff4310ae000ULL)) return 1;
+    if (Winshipping::Memory::plausibleUserAddress(0xfffff807d9ca5b00ULL)) return 1;
     if (!windowsProcessNameMatches("FortniteClient-", "FortniteClient-Win64-Shipping.exe")) return 1;
     if (!windowsProcessNameMatches("FortniteClient", "FortniteClient-Win64-Shipping.exe")) return 1;
     if (windowsProcessNameMatches("FortniteClient-", "Unrelated-Win64-Shipping.exe")) return 1;

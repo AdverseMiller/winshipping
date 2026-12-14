@@ -18,7 +18,7 @@
 
 namespace {
 
-using Winshipping::Linux::Call::CallBridge;
+namespace bridge = Winshipping::Linux::Call::bridge;
 using Winshipping::Linux::Call::CallPlan;
 using Winshipping::Linux::Call::ReflectedCallRequest;
 using Winshipping::Linux::Call::TaskContext;
@@ -96,12 +96,11 @@ int main(int argc, char** argv) {
     if (!Winshipping::Linux::Call::preflightReflectedCall(*memory, taskContext, request, plan, error) || plan.controller != controller || plan.world != world) { std::cerr << "preflight: " << error << '\n'; return 1; }
     std::cout << "preflight pid=" << pid << " world=0x" << std::hex << world << " controller=0x" << controller << " function=0x" << request.function << std::dec << '\n';
     memory.reset();
-    CallBridge bridge;
-    bridge.setContext({pid, processStartTime, imageBase, world});
+    bridge::SetContext({pid, processStartTime, imageBase, world});
     const std::vector<std::uint8_t> parameters(24);
     for (std::uint64_t index = 0; index < count; ++index) {
         const auto callStart = std::chrono::steady_clock::now();
-        auto response = bridge.Execute(controller, "Actor", "GetVelocity", parameters);
+        auto response = bridge::Execute(controller, "Actor", "GetVelocity", parameters);
         if (!response.success || response.result.stage != WS_CALL_DONE || response.result.driverStatus || response.result.parameters.size() != 24) { std::cerr << "call failed at " << index << ": " << response.error << " stage=" << response.result.stage << " status=" << response.result.driverStatus << '\n'; return 1; }
         const auto callWallNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - callStart).count();
         const auto& result = response.result;

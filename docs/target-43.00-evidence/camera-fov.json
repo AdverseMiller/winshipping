@@ -1,0 +1,635 @@
+{
+  "status": "STATIC SEMANTICS AND RETAINED LIVE CAMERA/FOV SAMPLES VERIFIED",
+  "scope": "Read-only offline examination only; no production edits or live commands by this agent.",
+  "sdk_root": "/tmp/dumper43-paging-trial2/43.00-CL-59596594-Fortnite",
+  "controller": "0x7ff3a43c5000",
+  "camera_manager": "0x7ff3e4355000",
+  "controller_camera_manager_offset": "0x330",
+  "cached_lod_factor_offset": "0x37c",
+  "captured_cached_lod_factor": 0.5777778029441833,
+  "factor_times90": 52.0000022649765,
+  "semantic_formula": "controller.LocalPlayerCachedLODDistanceFactor = view.POV.FOV / max(cameraManager.DefaultFOV,0.01f)",
+  "correct_inverse": "viewFOV = cachedFactor * max(DefaultFOV,0.01f), while reflected CameraCachePrivate.POV.FOV is preferable when valid",
+  "proof": [
+    {
+      "source": "/tmp/fortnite-current-live.pe",
+      "store_rva": "0xaf14ad2",
+      "instructions": [
+        {
+          "rva": "0xaf14a8d",
+          "mnemonic": "call",
+          "operands": "0x7ff72d09f144",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a92",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rbx]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a95",
+          "mnemonic": "mov",
+          "operands": "rcx, rbx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a98",
+          "mnemonic": "mov",
+          "operands": "rdx, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a9b",
+          "mnemonic": "call",
+          "operands": "qword ptr [rax + 0x280]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aa1",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aa6",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rbx + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aaa",
+          "mnemonic": "mov",
+          "operands": "rcx, qword ptr [rax + 0x330]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ab1",
+          "mnemonic": "test",
+          "operands": "rcx, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ab4",
+          "mnemonic": "je",
+          "operands": "0x7ff72d034cbb",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aba",
+          "mnemonic": "movss",
+          "operands": "xmm1, dword ptr [rcx + 0x28c]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ac2",
+          "mnemonic": "movss",
+          "operands": "xmm2, dword ptr [rip + 0x91d00b2]",
+          "rip_constants": [
+            {
+              "rva": "0x140e4b7c",
+              "u32": "0x3c23d70a",
+              "f32": 0.009999999776482582
+            }
+          ]
+        },
+        {
+          "rva": "0xaf14aca",
+          "mnemonic": "maxss",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ace",
+          "mnemonic": "divss",
+          "operands": "xmm0, xmm2",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ad2",
+          "mnemonic": "movss",
+          "operands": "dword ptr [rax + 0x37c], xmm0",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "source": "/tmp/fortnite-current-live.pe",
+      "store_rva": "0xaf15052",
+      "instructions": [
+        {
+          "rva": "0xaf1501d",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsp + 0x170]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15026",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [r14 + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1502a",
+          "mnemonic": "mov",
+          "operands": "rcx, qword ptr [rax + 0x330]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15031",
+          "mnemonic": "test",
+          "operands": "rcx, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15034",
+          "mnemonic": "je",
+          "operands": "0x7ff72d035977",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1503a",
+          "mnemonic": "movss",
+          "operands": "xmm1, dword ptr [rcx + 0x28c]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15042",
+          "mnemonic": "movss",
+          "operands": "xmm2, dword ptr [rip + 0x91cfb32]",
+          "rip_constants": [
+            {
+              "rva": "0x140e4b7c",
+              "u32": "0x3c23d70a",
+              "f32": 0.009999999776482582
+            }
+          ]
+        },
+        {
+          "rva": "0xaf1504a",
+          "mnemonic": "maxss",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1504e",
+          "mnemonic": "divss",
+          "operands": "xmm0, xmm2",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15052",
+          "mnemonic": "movss",
+          "operands": "dword ptr [rax + 0x37c], xmm0",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "source": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "store_rva": "0xaf14ad2",
+      "instructions": [
+        {
+          "rva": "0xaf14a8d",
+          "mnemonic": "call",
+          "operands": "0x7ff72d09f144",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a92",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rbx]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a95",
+          "mnemonic": "mov",
+          "operands": "rcx, rbx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a98",
+          "mnemonic": "mov",
+          "operands": "rdx, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14a9b",
+          "mnemonic": "call",
+          "operands": "qword ptr [rax + 0x280]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aa1",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aa6",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rbx + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aaa",
+          "mnemonic": "mov",
+          "operands": "rcx, qword ptr [rax + 0x330]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ab1",
+          "mnemonic": "test",
+          "operands": "rcx, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ab4",
+          "mnemonic": "je",
+          "operands": "0x7ff72d034cbb",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14aba",
+          "mnemonic": "movss",
+          "operands": "xmm1, dword ptr [rcx + 0x28c]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ac2",
+          "mnemonic": "movss",
+          "operands": "xmm2, dword ptr [rip + 0x91d00b2]",
+          "rip_constants": [
+            {
+              "rva": "0x140e4b7c",
+              "u32": "0x3c23d70a",
+              "f32": 0.009999999776482582
+            }
+          ]
+        },
+        {
+          "rva": "0xaf14aca",
+          "mnemonic": "maxss",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ace",
+          "mnemonic": "divss",
+          "operands": "xmm0, xmm2",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf14ad2",
+          "mnemonic": "movss",
+          "operands": "dword ptr [rax + 0x37c], xmm0",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "source": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "store_rva": "0xaf15052",
+      "instructions": [
+        {
+          "rva": "0xaf1501d",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsp + 0x170]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15026",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [r14 + 0x30]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1502a",
+          "mnemonic": "mov",
+          "operands": "rcx, qword ptr [rax + 0x330]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15031",
+          "mnemonic": "test",
+          "operands": "rcx, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15034",
+          "mnemonic": "je",
+          "operands": "0x7ff72d035977",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1503a",
+          "mnemonic": "movss",
+          "operands": "xmm1, dword ptr [rcx + 0x28c]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15042",
+          "mnemonic": "movss",
+          "operands": "xmm2, dword ptr [rip + 0x91cfb32]",
+          "rip_constants": [
+            {
+              "rva": "0x140e4b7c",
+              "u32": "0x3c23d70a",
+              "f32": 0.009999999776482582
+            }
+          ]
+        },
+        {
+          "rva": "0xaf1504a",
+          "mnemonic": "maxss",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf1504e",
+          "mnemonic": "divss",
+          "operands": "xmm0, xmm2",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xaf15052",
+          "mnemonic": "movss",
+          "operands": "dword ptr [rax + 0x37c], xmm0",
+          "rip_constants": []
+        }
+      ]
+    }
+  ],
+  "reflected_anchor_members": {
+    "Engine.Player.PlayerController": {
+      "offset": "0x30",
+      "element_size": 8
+    },
+    "Engine.PlayerController.PlayerCameraManager": {
+      "offset": "0x330",
+      "element_size": 8
+    },
+    "Engine.PlayerCameraManager.PCOwner": {
+      "offset": "0x278",
+      "element_size": 8,
+      "file": "Engine_classes.hpp",
+      "line": 15930
+    },
+    "Engine.PlayerCameraManager.DefaultFOV": {
+      "offset": "0x28c",
+      "element_size": 4,
+      "file": "Engine_classes.hpp",
+      "line": 15933
+    },
+    "Engine.PlayerCameraManager.CameraCachePrivate": {
+      "offset": "0x15a0",
+      "element_size": "0x920",
+      "file": "Engine_classes.hpp",
+      "line": 15942
+    },
+    "Engine.PlayerCameraManager.LastFrameCameraCachePrivate": {
+      "offset": "0x1ec0",
+      "element_size": "0x920",
+      "file": "Engine_classes.hpp",
+      "line": 15943
+    },
+    "Engine.CameraCacheEntry.POV": {
+      "offset": "0x10"
+    },
+    "Engine.MinimalViewInfo.FOV": {
+      "offset": "0x30",
+      "element_size": 4
+    }
+  },
+  "packed_getter": {
+    "path": "/tmp/fortnite-43.00-59596594.exe",
+    "file_size": 507366048,
+    "getter_rva": "0xe13c972",
+    "file_offset": "0xe13c972",
+    "preferred_image_base": "0x140000000",
+    "live_image_base": "0x7ff722120000",
+    "section_name": "",
+    "section_virtual_address": "0x1000",
+    "section_raw_pointer": "0x1000",
+    "section_raw_and_virtual_size": "0x1e3bf000",
+    "page_sha256": "29926b9a673bc53c2236d5d06b1c08ec26302a8fa0ddc730d5b0f259facd518c",
+    "page_entropy_bits_per_byte": 7.954176398955857,
+    "entry_first32_hex": "615abe56807f2cfcc9667358aaf1ffde3a42893245f2889e7cf6529f3b8fb0ed",
+    "conclusion": "packed/non-plaintext at the exact requested getter; cannot derive its field accesses from these on-disk bytes"
+  },
+  "requested_qword_reads": {
+    "PCOwner": {
+      "manager_relative": "0x278",
+      "address": "0x7ff3e4355278"
+    },
+    "DefaultFOV_containing_qword_high32": {
+      "manager_relative": "0x288",
+      "address": "0x7ff3e4355288"
+    },
+    "CameraCache_timestamp_low32": {
+      "manager_relative": "0x15a0",
+      "address": "0x7ff3e43565a0"
+    },
+    "CameraCache_POV_Location_X_double": {
+      "manager_relative": "0x15b0",
+      "address": "0x7ff3e43565b0"
+    },
+    "CameraCache_POV_Location_Y_double": {
+      "manager_relative": "0x15b8",
+      "address": "0x7ff3e43565b8"
+    },
+    "CameraCache_POV_Location_Z_double": {
+      "manager_relative": "0x15c0",
+      "address": "0x7ff3e43565c0"
+    },
+    "CameraCache_POV_Rotation_Pitch_double": {
+      "manager_relative": "0x15c8",
+      "address": "0x7ff3e43565c8"
+    },
+    "CameraCache_POV_Rotation_Yaw_double": {
+      "manager_relative": "0x15d0",
+      "address": "0x7ff3e43565d0"
+    },
+    "CameraCache_POV_Rotation_Roll_double": {
+      "manager_relative": "0x15d8",
+      "address": "0x7ff3e43565d8"
+    },
+    "CameraCache_POV_FOV_low32": {
+      "manager_relative": "0x15e0",
+      "address": "0x7ff3e43565e0"
+    },
+    "LastFrame_timestamp_low32": {
+      "manager_relative": "0x1ec0",
+      "address": "0x7ff3e4356ec0"
+    },
+    "LastFrame_POV_Location_X_double": {
+      "manager_relative": "0x1ed0",
+      "address": "0x7ff3e4356ed0"
+    },
+    "LastFrame_POV_Location_Y_double": {
+      "manager_relative": "0x1ed8",
+      "address": "0x7ff3e4356ed8"
+    },
+    "LastFrame_POV_Location_Z_double": {
+      "manager_relative": "0x1ee0",
+      "address": "0x7ff3e4356ee0"
+    },
+    "LastFrame_POV_Rotation_Pitch_double": {
+      "manager_relative": "0x1ee8",
+      "address": "0x7ff3e4356ee8"
+    },
+    "LastFrame_POV_Rotation_Yaw_double": {
+      "manager_relative": "0x1ef0",
+      "address": "0x7ff3e4356ef0"
+    },
+    "LastFrame_POV_Rotation_Roll_double": {
+      "manager_relative": "0x1ef8",
+      "address": "0x7ff3e4356ef8"
+    },
+    "LastFrame_POV_FOV_low32": {
+      "manager_relative": "0x1f00",
+      "address": "0x7ff3e4356f00"
+    }
+  },
+  "acceptance": [
+    "PCOwner must equal the verified controller address.",
+    "DefaultFOV is the high32 float in the qword at manager+0x288; the actual currentFOV is the low32 float at manager+0x15E0.",
+    "Require cachedFactor * max(DefaultFOV,0.01) to match currentFOV within float rounding; do not assume DefaultFOV90 unless that member actually reads90.",
+    "Current cache XYZ at manager+0x15B0/15B8/15C0 and pitch/yaw/roll at+15C8/15D0/15D8 should match decoded World camera in contemporaneous samples.",
+    "Repeat after natural camera/zoom change if available; compare cache timestamp/last-frame values to distinguish stale views."
+  ],
+  "limits": [
+    "Captured code witnesses prove the field computation; the captures are from an older process epoch, so captured heap pointers must not be compared to current heap pointers.",
+    "REA native decompiler providers were unavailable/not configured. All PE parsing and disassembly evidence here was obtained with local Python/Capstone, not REA native Evidence.",
+    "The old native audit described WorldSeconds as float in one annotation; actual ActorSnapshot.worldSeconds is double and the current authoritative world-time getter work should retain that width."
+  ],
+  "saved_live_camera_comparison": {
+    "status": "VERIFIED RETAINED LIVE-SAMPLE AGREEMENT",
+    "target_pid": 12424,
+    "image_base": "0x7ff722120000",
+    "world": "0x7ff0242afcb0",
+    "controller": "0x7ff3a43c5000",
+    "camera_manager": "0x7ff3e4355000",
+    "controller_owner_matches": true,
+    "source_logs": {
+      "winshipping43-native-chain3.log": {
+        "path": "/tmp/winshipping43-native-chain3.log",
+        "sha256": "362c96164486df182270db54ffc51f3689368bb8956b142938414a6591847b1a",
+        "mtime_unix": 1793618142.326945
+      },
+      "winshipping43-native-chain5.log": {
+        "path": "/tmp/winshipping43-native-chain5.log",
+        "sha256": "343f413bea1224886346259a2819ce8a5721766ca6acf96bf632f1ad945675d6",
+        "mtime_unix": 1793618629.7738953
+      },
+      "winshipping43-native-chain7.log": {
+        "path": "/tmp/winshipping43-native-chain7.log",
+        "sha256": "e08fac5e75abe36e3223f4309a0ef1a263d3cbf84eb1c44d14566c7d72930002",
+        "mtime_unix": 1793619226.4808345
+      },
+      "winshipping43-native-scans.log": {
+        "path": "/tmp/winshipping43-native-scans.log",
+        "sha256": "a9bc8b4c21c4450fee082a155e7b9aba340808a5c7082f63dbf9ea9057325635",
+        "mtime_unix": 1793618957.6458619
+      }
+    },
+    "sample_gap_seconds": 596.7069392204285,
+    "world_camera_pointer_offsets": {
+      "location": "0x178",
+      "rotation": "0x188"
+    },
+    "location_pointer": "0x7fe8a4d26e80",
+    "rotation_pointer": "0x7fed24367400",
+    "world_location_xyz": [
+      80.0,
+      125952.0,
+      89.249969
+    ],
+    "cache_location_xyz": [
+      80.0,
+      125952.0,
+      89.249969
+    ],
+    "position_error_units": 0.0,
+    "world_rotation_storage": {
+      "A": 0.9986293967895962,
+      "A_offset": "0x0",
+      "B": -0.0523383583034061,
+      "B_offset": "0x20",
+      "C": 0.015200028565187608,
+      "C_offset": "0x1d0",
+      "hypot_A_B": 0.9999999879411241
+    },
+    "world_decoded_pitch_yaw_roll": [
+      0.8709310242358634,
+      -93.00013785301984,
+      0.0
+    ],
+    "cache_pitch_yaw_roll": [
+      0.8709310000000002,
+      -93.00000000000001,
+      0.00889900000000075
+    ],
+    "angle_errors_degrees": {
+      "pitch": 2.4235863205213093e-08,
+      "yaw_wrapped": -0.00013785301982238707,
+      "roll_not_reconstructed": -0.00889900000000075
+    },
+    "cache_timestamp_seconds": 22923.044921875,
+    "fov": {
+      "controller_factor_offset": "0x37c",
+      "cached_factor": 0.5777778029441833,
+      "default_fov_offset": "0x28c",
+      "default_fov": 90.0,
+      "cache_fov_offset": "0x15e0",
+      "cache_fov": 52.0,
+      "cache_desired_fov_adjacent_float": 90.0,
+      "factor_times_default_fov": 52.0000022649765,
+      "error_degrees": 2.2649765014648438e-06
+    },
+    "raw_qword_evidence": {
+      "world_location_pointer": {
+        "raw": 140637174394496,
+        "line": 12,
+        "hex": "0x7fe8a4d26e80"
+      },
+      "world_rotation_pointer": {
+        "raw": 140656491525120,
+        "line": 13,
+        "hex": "0x7fed24367400"
+      },
+      "manager_owner_controller": {
+        "raw": 140684409196544,
+        "line": 35,
+        "hex": "0x7ff3a43c5000"
+      },
+      "default_fov_high32": {
+        "raw": 4806466703722493852,
+        "line": 36,
+        "hex": "0x42b40000541f379c"
+      },
+      "cache_fov_low32_desired_fov_high32": {
+        "raw": 4806466703423700992,
+        "line": 44,
+        "hex": "0x42b4000042500000"
+      },
+      "controller_factor_high32": {
+        "raw": 4545232906829692928,
+        "line": 354,
+        "hex": "0x3f13e93f41000000"
+      }
+    },
+    "limits": [
+      "The World and CameraCache values were read by the parent in separate retained probes about597seconds apart; no simultaneous-read claim is made.",
+      "The three-field World decoder returns roll0. The actual CameraCache roll is0.008899degrees; only pitch/yaw are reconstructed by that decoder.",
+      "This validates the recorded target/build and camera state; it does not establish future-world pointer validity or graphical overlay alignment.",
+      "This agent performed only offline log parsing; no new live commands or production edits."
+    ]
+  },
+  "acceptance_completed": [
+    "manager.PCOwner equals the verified current PlayerController",
+    "manager.DefaultFOV=90 and CameraCache.POV.FOV=52; controllerfactor\u00d7DefaultFOV matches within2.27e-6degrees",
+    "decoded World location exactly matches the CameraCache XYZ",
+    "decoded World pitch/yaw agree with cache within0.000138degrees"
+  ]
+}

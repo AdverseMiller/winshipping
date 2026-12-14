@@ -1,2 +1,15 @@
 build/
 archive.zip
+__pycache__/
+*.pyc
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+graphify-out/
+sdk/
+FrameRead.plist
+tools/memflow-live-probe

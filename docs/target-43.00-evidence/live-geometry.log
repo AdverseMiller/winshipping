@@ -1,0 +1,57 @@
+  native EPROCESS layout: pid=+0x1d0 links=+0x1d8 name=+0x338 section=+0x2b0 peb=+0x2e0
+  native Windows lists: processes=118 modules=169 build=26200
+profile fields: primary=0x7fee655ed800 fallback=0x7fee64261000 leader=0x0
+reference payload=0x7fee655ebc00 status=-1
+reference payload=0x7feea48cd240 status=0
+profile read address=0x7ff164465318 bytes=8 status=0
+profile read address=0x7ff164465308 bytes=8 status=0
+profile read address=0x7fee655edaa0 bytes=16 status=0
+profile read address=0x7fee655eda80 bytes=16 status=0
+profile read address=0x7feea48cd240 bytes=1080 status=0
+profile read address=0x7fee655eda80 bytes=16 status=0
+profile read address=0x7fee655edaa0 bytes=16 status=0
+profile read address=0x7feea48cd240 bytes=1080 status=0
+profile read address=0x7fee655eda80 bytes=16 status=0
+profile read address=0x7fee655edaa0 bytes=16 status=0
+profile read address=0x7ff164465308 bytes=8 status=0
+profile read address=0x7ff164465318 bytes=8 status=0
+profile resolved=1
+read-only lobby geometry: pawn=0x22727390000 root=0x7fef25191200 mesh=0x7ff164464d20 world_time=37586.9 screen_render_time=37586.9
+bone_arrays=2 targets=1 skeletons=1 projected_links=15 projected_boxes=1
+camera_valid=1 xyz=(80,125952,89.25) fov=52
+bone array samples=17 count=135
+ bone[0]=(67.6589,125458,2.93942)
+ bone[3]=(64.9129,125457,101.189)
+ bone[66]=(65.7052,125456,143.701)
+ bone[67]=(64.5283,125458,147.696)
+ bone[68]=(63.4026,125460,152.655)
+ bone[9]=(81.6155,125464,134.209)
+ bone[10]=(91.8613,125464,109.611)
+ bone[11]=(92.653,125475,90.3226)
+ bone[38]=(51.8166,125445,135.289)
+ bone[39]=(46.4959,125437,110.408)
+ bone[40]=(37.936,125440,89.9892)
+ bone[71]=(71.0387,125461,91.6348)
+ bone[72]=(79.1735,125467,53.9301)
+ bone[75]=(86.1431,125461,12.3817)
+ bone[78]=(57.9972,125453,92.0822)
+ bone[79]=(50.8901,125449,53.8878)
+ bone[82]=(52.3302,125440,12.3791)
+bone array samples=17 count=135
+ bone[0]=(67.6589,125458,2.93942)
+ bone[3]=(64.9318,125457,101.186)
+ bone[66]=(65.7332,125456,143.697)
+ bone[67]=(64.556,125458,147.692)
+ bone[68]=(63.4302,125460,152.651)
+ bone[9]=(81.6408,125464,134.2)
+ bone[10]=(91.8826,125464,109.6)
+ bone[11]=(92.7104,125475,90.2767)
+ bone[38]=(51.8472,125445,135.288)
+ bone[39]=(46.5356,125437,110.404)
+ bone[40]=(37.9614,125440,89.9897)
+ bone[71]=(71.0563,125461,91.6319)
+ bone[72]=(79.1835,125467,53.9283)
+ bone[75]=(86.1438,125461,12.3816)
+ bone[78]=(58.0171,125453,92.0786)
+ bone[79]=(50.8944,125449,53.8867)
+ bone[82]=(52.33,125440,12.3789)

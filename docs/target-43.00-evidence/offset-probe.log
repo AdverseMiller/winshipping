@@ -1,0 +1,15 @@
+native Windows attachment trying kernel DTB 0x1ae000 with hint 0xfffff803e9aa5b00
+verified ntoskrnl.exe at 0xfffff803e9400000
+  native EPROCESS layout: pid=+0x1d0 links=+0x1d8 name=+0x338 section=+0x2b0 peb=+0x2e0
+  native Windows lists: processes=119 modules=169 build=26200
+read image base 0x7ff6f2180000 from native EPROCESS layout
+read image base 0x7ff722120000 from native EPROCESS layout
+reported DTB did not produce a valid PE image; scanning physical PML4 candidates
+found 1 PE-valid DTB candidates
+attached to FortniteClient-Win64-Shipping.exe (PID 12424, base 0x7ff722120000, DTB 0x2b0272000)
+offset probe: image=0x7ff722120000 GEngineRVA=0x1c8e2f48
+GEngine at 0x7ff73ea02f48: 0x7ff1a4026800
+GameViewport at 0x7ff1a4027370: 0x7feea3fff240
+World at 0x7feea3fff2b8: 0x7ff0242afcb0
+GameState at 0x7ff0242afe80: 0x7ff0242d3320
+PlayerArray at 0x7ff0242d35b0: data=0x7fe8241f76d0 count=1 capacity=1

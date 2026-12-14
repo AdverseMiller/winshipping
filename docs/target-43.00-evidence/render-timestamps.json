@@ -1,0 +1,1572 @@
+{
+  "status": "DECISIVE STATIC NATIVE-CODE SEMANTIC PROOF",
+  "conclusion": {
+    "general_LastRenderTime_offset": "0x2e8",
+    "LastRenderTimeOnScreen_offset": "0x2ec",
+    "timestamp_type": "float",
+    "owning_World_clock_offset": "0x7b8",
+    "World_clock_type": "double"
+  },
+  "reflected_selector_evidence": [
+    {
+      "source": "/tmp/dumper43-paging-trial2/43.00-CL-59596594-Fortnite/CppSDK/SDK/Engine_classes.hpp",
+      "line": 13032,
+      "declaration": "uint8                                         bRecentlyRendered : 1;                             // 0x07E1(0x0001)(BitIndex: 0x01, PropSize: 0x0001 (Transient, NoDestructor, HasGetValueTypeHash, NativeAccessSpecifierPublic))"
+    },
+    {
+      "source": "/tmp/dumper43-paging-trial2/43.00-CL-59596594-Fortnite/CppSDK/SDK/Engine_classes.hpp",
+      "line": 13036,
+      "declaration": "uint8                                         bUseScreenRenderStateForUpdate : 1;                // 0x07E1(0x0001)(BitIndex: 0x05, PropSize: 0x0001 (Edit, BlueprintVisible, NoDestructor, AdvancedDisplay, HasGetValueTypeHash, NativeAccessSpecifierPublic))"
+    }
+  ],
+  "native_selector": {
+    "flag_byte_offset": "0x7e1",
+    "use_screen_render_state_mask": "0x20",
+    "selector_rva": "0xe3eab",
+    "false_branch_load_rva": "0xe3ebe",
+    "false_branch_offset": "0x2e8",
+    "true_branch_load_rva": "0xe3ee9",
+    "true_branch_offset": "0x2ec",
+    "world_comparison_load_rva": "0xe3f0c",
+    "recent_flag_write_range": [
+      "0xe3f23",
+      "0xe3f30"
+    ],
+    "recent_flag_mask": "0x2",
+    "comparison_literal": {
+      "rva": "0x14064460",
+      "u64": "0xbff0000000000000",
+      "double": -1.0
+    },
+    "semantic_summary": "bRecentlyRendered is computed from the screen lane when bUseScreenRenderStateForUpdate is set, and from the general lane otherwise."
+  },
+  "independent_duplicate_selector_range": [
+    "0x6e3e30",
+    "0x6e3e7f"
+  ],
+  "witnesses": [
+    {
+      "capture": "/tmp/fortnite-current-live.pe",
+      "start_rva": "0xe3eab",
+      "end_rva_exclusive": "0xe3f36",
+      "sha256": "d1d37499c60f6391af4fd46c8bc44a2fb86002b71b060763d5de9daed986a701",
+      "instructions": [
+        {
+          "rva": "0xe3eab",
+          "bytes": "f686e107000020",
+          "mnemonic": "test",
+          "operands": "byte ptr [rsi + 0x7e1], 0x20",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eb2",
+          "bytes": "8a86f8020000",
+          "mnemonic": "mov",
+          "operands": "al, byte ptr [rsi + 0x2f8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eb8",
+          "bytes": "750e",
+          "mnemonic": "jne",
+          "operands": "0xe3ec8",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eba",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ebc",
+          "bytes": "750e",
+          "mnemonic": "jne",
+          "operands": "0xe3ecc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ebe",
+          "bytes": "f30f1086e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ec6",
+          "bytes": "eb29",
+          "mnemonic": "jmp",
+          "operands": "0xe3ef1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ec8",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eca",
+          "bytes": "741d",
+          "mnemonic": "je",
+          "operands": "0xe3ee9",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ecc",
+          "bytes": "488b86b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rsi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ed3",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ed6",
+          "bytes": "0f8496020000",
+          "mnemonic": "je",
+          "operands": "0xe4172",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3edc",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3edf",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ee7",
+          "bytes": "eb08",
+          "mnemonic": "jmp",
+          "operands": "0xe3ef1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ee9",
+          "bytes": "f30f1086ec020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x2ec]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef1",
+          "bytes": "0f57ff",
+          "mnemonic": "xorps",
+          "operands": "xmm7, xmm7",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef4",
+          "bytes": "f30f5af8",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm7, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef8",
+          "bytes": "488b86b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rsi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eff",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f02",
+          "bytes": "7508",
+          "mnemonic": "jne",
+          "operands": "0xe3f0c",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f04",
+          "bytes": "4889f1",
+          "mnemonic": "mov",
+          "operands": "rcx, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f07",
+          "bytes": "e8d069e40a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f0c",
+          "bytes": "f20f1080b8070000",
+          "mnemonic": "movsd",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f14",
+          "bytes": "f20f58054405f813",
+          "mnemonic": "addsd",
+          "operands": "xmm0, qword ptr [rip + 0x13f80544]",
+          "rip_constants": [
+            {
+              "rva": "0x14064460",
+              "u64": "0xbff0000000000000",
+              "double": -1.0
+            }
+          ]
+        },
+        {
+          "rva": "0xe3f1c",
+          "bytes": "660f2ef8",
+          "mnemonic": "ucomisd",
+          "operands": "xmm7, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f20",
+          "bytes": "0f97c0",
+          "mnemonic": "seta",
+          "operands": "al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f23",
+          "bytes": "8a8ee1070000",
+          "mnemonic": "mov",
+          "operands": "cl, byte ptr [rsi + 0x7e1]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f29",
+          "bytes": "00c0",
+          "mnemonic": "add",
+          "operands": "al, al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f2b",
+          "bytes": "80e1fd",
+          "mnemonic": "and",
+          "operands": "cl, 0xfd",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f2e",
+          "bytes": "08c1",
+          "mnemonic": "or",
+          "operands": "cl, al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f30",
+          "bytes": "888ee1070000",
+          "mnemonic": "mov",
+          "operands": "byte ptr [rsi + 0x7e1], cl",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/fortnite-current-live.pe",
+      "start_rva": "0x6e3e30",
+      "end_rva_exclusive": "0x6e3e7f",
+      "sha256": "d8b650df6c679fd2b9d1d8e8be10268ef4997948a527767a4afa086399a55f1a",
+      "instructions": [
+        {
+          "rva": "0x6e3e30",
+          "bytes": "f687e107000020",
+          "mnemonic": "test",
+          "operands": "byte ptr [rdi + 0x7e1], 0x20",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e37",
+          "bytes": "8a87f8020000",
+          "mnemonic": "mov",
+          "operands": "al, byte ptr [rdi + 0x2f8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e3d",
+          "bytes": "7512",
+          "mnemonic": "jne",
+          "operands": "0x6e3e51",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e3f",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e41",
+          "bytes": "0f852e080000",
+          "mnemonic": "jne",
+          "operands": "0x6e4675",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e47",
+          "bytes": "f30f1087e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e4f",
+          "bytes": "eb29",
+          "mnemonic": "jmp",
+          "operands": "0x6e3e7a",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e51",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e53",
+          "bytes": "741d",
+          "mnemonic": "je",
+          "operands": "0x6e3e72",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e55",
+          "bytes": "488b87b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rdi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e5c",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e5f",
+          "bytes": "0f8474080000",
+          "mnemonic": "je",
+          "operands": "0x6e46d9",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e65",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e68",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e70",
+          "bytes": "eb08",
+          "mnemonic": "jmp",
+          "operands": "0x6e3e7a",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e72",
+          "bytes": "f30f1087ec020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2ec]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e7a",
+          "bytes": "0f2ec7",
+          "mnemonic": "ucomiss",
+          "operands": "xmm0, xmm7",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/fortnite-current-live.pe",
+      "start_rva": "0x45e7c0",
+      "end_rva_exclusive": "0x45e85e",
+      "sha256": "d2c3b35da2689bc28a71d74421aa0d510e1a98338adb1ce8129d23bfe91956ae",
+      "instructions": [
+        {
+          "rva": "0x45e7c0",
+          "bytes": "56",
+          "mnemonic": "push",
+          "operands": "rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c1",
+          "bytes": "57",
+          "mnemonic": "push",
+          "operands": "rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c2",
+          "bytes": "4883ec38",
+          "mnemonic": "sub",
+          "operands": "rsp, 0x38",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c6",
+          "bytes": "0f29742420",
+          "mnemonic": "movaps",
+          "operands": "xmmword ptr [rsp + 0x20], xmm6",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7cb",
+          "bytes": "0f28f1",
+          "mnemonic": "movaps",
+          "operands": "xmm6, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7ce",
+          "bytes": "4889cf",
+          "mnemonic": "mov",
+          "operands": "rdi, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7d1",
+          "bytes": "488bb1b0000000",
+          "mnemonic": "mov",
+          "operands": "rsi, qword ptr [rcx + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7d8",
+          "bytes": "4885f6",
+          "mnemonic": "test",
+          "operands": "rsi, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7db",
+          "bytes": "744c",
+          "mnemonic": "je",
+          "operands": "0x45e829",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7dd",
+          "bytes": "f30f1086dc070000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x7dc]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7e5",
+          "bytes": "f30f58050308c013",
+          "mnemonic": "addss",
+          "operands": "xmm0, dword ptr [rip + 0x13c00803]",
+          "rip_constants": [
+            {
+              "rva": "0x1405eff0",
+              "u64": "0x3f80034738d1b717",
+              "double": 0.007818752690777182
+            }
+          ]
+        },
+        {
+          "rva": "0x45e7ed",
+          "bytes": "f30f5ff0",
+          "mnemonic": "maxss",
+          "operands": "xmm6, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7f1",
+          "bytes": "f687f802000001",
+          "mnemonic": "test",
+          "operands": "byte ptr [rdi + 0x2f8], 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7f8",
+          "bytes": "7543",
+          "mnemonic": "jne",
+          "operands": "0x45e83d",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7fa",
+          "bytes": "f30f1087e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e802",
+          "bytes": "f30f5ac0",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e806",
+          "bytes": "f20f108eb8070000",
+          "mnemonic": "movsd",
+          "operands": "xmm1, qword ptr [rsi + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e80e",
+          "bytes": "f30f5ad6",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm2, xmm6",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e812",
+          "bytes": "f20f5cc8",
+          "mnemonic": "subsd",
+          "operands": "xmm1, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e816",
+          "bytes": "660f2ed1",
+          "mnemonic": "ucomisd",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e81a",
+          "bytes": "0f93c0",
+          "mnemonic": "setae",
+          "operands": "al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e81d",
+          "bytes": "0f28742420",
+          "mnemonic": "movaps",
+          "operands": "xmm6, xmmword ptr [rsp + 0x20]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e822",
+          "bytes": "4883c438",
+          "mnemonic": "add",
+          "operands": "rsp, 0x38",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e826",
+          "bytes": "5f",
+          "mnemonic": "pop",
+          "operands": "rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e827",
+          "bytes": "5e",
+          "mnemonic": "pop",
+          "operands": "rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e828",
+          "bytes": "c3",
+          "mnemonic": "ret",
+          "operands": "",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e829",
+          "bytes": "4889f9",
+          "mnemonic": "mov",
+          "operands": "rcx, rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e82c",
+          "bytes": "e8abc0ac0a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e831",
+          "bytes": "4889c6",
+          "mnemonic": "mov",
+          "operands": "rsi, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e834",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e837",
+          "bytes": "75a4",
+          "mnemonic": "jne",
+          "operands": "0x45e7dd",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e839",
+          "bytes": "31c0",
+          "mnemonic": "xor",
+          "operands": "eax, eax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e83b",
+          "bytes": "ebe0",
+          "mnemonic": "jmp",
+          "operands": "0x45e81d",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e83d",
+          "bytes": "488b87b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rdi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e844",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e847",
+          "bytes": "7508",
+          "mnemonic": "jne",
+          "operands": "0x45e851",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e849",
+          "bytes": "4889f9",
+          "mnemonic": "mov",
+          "operands": "rcx, rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e84c",
+          "bytes": "e88bc0ac0a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e851",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e854",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e85c",
+          "bytes": "eba4",
+          "mnemonic": "jmp",
+          "operands": "0x45e802",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/fortnite-current-live.pe",
+      "start_rva": "0xb67c3b6",
+      "end_rva_exclusive": "0xb67c3eb",
+      "sha256": "d0fe737639680fba4c7afddeb45db840cdde317ff1018e75fb3d67226ab2c8c8",
+      "instructions": [
+        {
+          "rva": "0xb67c3b6",
+          "bytes": "4883ec28",
+          "mnemonic": "sub",
+          "operands": "rsp, 0x28",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3ba",
+          "bytes": "f681f802000001",
+          "mnemonic": "test",
+          "operands": "byte ptr [rcx + 0x2f8], 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3c1",
+          "bytes": "750d",
+          "mnemonic": "jne",
+          "operands": "0xb67c3d0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3c3",
+          "bytes": "f30f1081e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rcx + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3cb",
+          "bytes": "4883c428",
+          "mnemonic": "add",
+          "operands": "rsp, 0x28",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3cf",
+          "bytes": "c3",
+          "mnemonic": "ret",
+          "operands": "",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3d0",
+          "bytes": "488b81b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rcx + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3d7",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3da",
+          "bytes": "7505",
+          "mnemonic": "jne",
+          "operands": "0xb67c3e1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3dc",
+          "bytes": "e8fbe48aff",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3e1",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3e9",
+          "bytes": "ebe0",
+          "mnemonic": "jmp",
+          "operands": "0xb67c3cb",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "start_rva": "0xe3eab",
+      "end_rva_exclusive": "0xe3f36",
+      "sha256": "d1d37499c60f6391af4fd46c8bc44a2fb86002b71b060763d5de9daed986a701",
+      "instructions": [
+        {
+          "rva": "0xe3eab",
+          "bytes": "f686e107000020",
+          "mnemonic": "test",
+          "operands": "byte ptr [rsi + 0x7e1], 0x20",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eb2",
+          "bytes": "8a86f8020000",
+          "mnemonic": "mov",
+          "operands": "al, byte ptr [rsi + 0x2f8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eb8",
+          "bytes": "750e",
+          "mnemonic": "jne",
+          "operands": "0xe3ec8",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eba",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ebc",
+          "bytes": "750e",
+          "mnemonic": "jne",
+          "operands": "0xe3ecc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ebe",
+          "bytes": "f30f1086e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ec6",
+          "bytes": "eb29",
+          "mnemonic": "jmp",
+          "operands": "0xe3ef1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ec8",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eca",
+          "bytes": "741d",
+          "mnemonic": "je",
+          "operands": "0xe3ee9",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ecc",
+          "bytes": "488b86b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rsi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ed3",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ed6",
+          "bytes": "0f8496020000",
+          "mnemonic": "je",
+          "operands": "0xe4172",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3edc",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3edf",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ee7",
+          "bytes": "eb08",
+          "mnemonic": "jmp",
+          "operands": "0xe3ef1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ee9",
+          "bytes": "f30f1086ec020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x2ec]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef1",
+          "bytes": "0f57ff",
+          "mnemonic": "xorps",
+          "operands": "xmm7, xmm7",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef4",
+          "bytes": "f30f5af8",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm7, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3ef8",
+          "bytes": "488b86b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rsi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3eff",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f02",
+          "bytes": "7508",
+          "mnemonic": "jne",
+          "operands": "0xe3f0c",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f04",
+          "bytes": "4889f1",
+          "mnemonic": "mov",
+          "operands": "rcx, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f07",
+          "bytes": "e8d069e40a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f0c",
+          "bytes": "f20f1080b8070000",
+          "mnemonic": "movsd",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f14",
+          "bytes": "f20f58054405f813",
+          "mnemonic": "addsd",
+          "operands": "xmm0, qword ptr [rip + 0x13f80544]",
+          "rip_constants": [
+            {
+              "rva": "0x14064460",
+              "u64": "0xbff0000000000000",
+              "double": -1.0
+            }
+          ]
+        },
+        {
+          "rva": "0xe3f1c",
+          "bytes": "660f2ef8",
+          "mnemonic": "ucomisd",
+          "operands": "xmm7, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f20",
+          "bytes": "0f97c0",
+          "mnemonic": "seta",
+          "operands": "al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f23",
+          "bytes": "8a8ee1070000",
+          "mnemonic": "mov",
+          "operands": "cl, byte ptr [rsi + 0x7e1]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f29",
+          "bytes": "00c0",
+          "mnemonic": "add",
+          "operands": "al, al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f2b",
+          "bytes": "80e1fd",
+          "mnemonic": "and",
+          "operands": "cl, 0xfd",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f2e",
+          "bytes": "08c1",
+          "mnemonic": "or",
+          "operands": "cl, al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xe3f30",
+          "bytes": "888ee1070000",
+          "mnemonic": "mov",
+          "operands": "byte ptr [rsi + 0x7e1], cl",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "start_rva": "0x6e3e30",
+      "end_rva_exclusive": "0x6e3e7f",
+      "sha256": "d8b650df6c679fd2b9d1d8e8be10268ef4997948a527767a4afa086399a55f1a",
+      "instructions": [
+        {
+          "rva": "0x6e3e30",
+          "bytes": "f687e107000020",
+          "mnemonic": "test",
+          "operands": "byte ptr [rdi + 0x7e1], 0x20",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e37",
+          "bytes": "8a87f8020000",
+          "mnemonic": "mov",
+          "operands": "al, byte ptr [rdi + 0x2f8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e3d",
+          "bytes": "7512",
+          "mnemonic": "jne",
+          "operands": "0x6e3e51",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e3f",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e41",
+          "bytes": "0f852e080000",
+          "mnemonic": "jne",
+          "operands": "0x6e4675",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e47",
+          "bytes": "f30f1087e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e4f",
+          "bytes": "eb29",
+          "mnemonic": "jmp",
+          "operands": "0x6e3e7a",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e51",
+          "bytes": "a801",
+          "mnemonic": "test",
+          "operands": "al, 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e53",
+          "bytes": "741d",
+          "mnemonic": "je",
+          "operands": "0x6e3e72",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e55",
+          "bytes": "488b87b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rdi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e5c",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e5f",
+          "bytes": "0f8474080000",
+          "mnemonic": "je",
+          "operands": "0x6e46d9",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e65",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e68",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e70",
+          "bytes": "eb08",
+          "mnemonic": "jmp",
+          "operands": "0x6e3e7a",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e72",
+          "bytes": "f30f1087ec020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2ec]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x6e3e7a",
+          "bytes": "0f2ec7",
+          "mnemonic": "ucomiss",
+          "operands": "xmm0, xmm7",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "start_rva": "0x45e7c0",
+      "end_rva_exclusive": "0x45e85e",
+      "sha256": "d2c3b35da2689bc28a71d74421aa0d510e1a98338adb1ce8129d23bfe91956ae",
+      "instructions": [
+        {
+          "rva": "0x45e7c0",
+          "bytes": "56",
+          "mnemonic": "push",
+          "operands": "rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c1",
+          "bytes": "57",
+          "mnemonic": "push",
+          "operands": "rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c2",
+          "bytes": "4883ec38",
+          "mnemonic": "sub",
+          "operands": "rsp, 0x38",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7c6",
+          "bytes": "0f29742420",
+          "mnemonic": "movaps",
+          "operands": "xmmword ptr [rsp + 0x20], xmm6",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7cb",
+          "bytes": "0f28f1",
+          "mnemonic": "movaps",
+          "operands": "xmm6, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7ce",
+          "bytes": "4889cf",
+          "mnemonic": "mov",
+          "operands": "rdi, rcx",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7d1",
+          "bytes": "488bb1b0000000",
+          "mnemonic": "mov",
+          "operands": "rsi, qword ptr [rcx + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7d8",
+          "bytes": "4885f6",
+          "mnemonic": "test",
+          "operands": "rsi, rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7db",
+          "bytes": "744c",
+          "mnemonic": "je",
+          "operands": "0x45e829",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7dd",
+          "bytes": "f30f1086dc070000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rsi + 0x7dc]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7e5",
+          "bytes": "f30f58050308c013",
+          "mnemonic": "addss",
+          "operands": "xmm0, dword ptr [rip + 0x13c00803]",
+          "rip_constants": [
+            {
+              "rva": "0x1405eff0",
+              "u64": "0x3f80034738d1b717",
+              "double": 0.007818752690777182
+            }
+          ]
+        },
+        {
+          "rva": "0x45e7ed",
+          "bytes": "f30f5ff0",
+          "mnemonic": "maxss",
+          "operands": "xmm6, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7f1",
+          "bytes": "f687f802000001",
+          "mnemonic": "test",
+          "operands": "byte ptr [rdi + 0x2f8], 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7f8",
+          "bytes": "7543",
+          "mnemonic": "jne",
+          "operands": "0x45e83d",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e7fa",
+          "bytes": "f30f1087e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rdi + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e802",
+          "bytes": "f30f5ac0",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e806",
+          "bytes": "f20f108eb8070000",
+          "mnemonic": "movsd",
+          "operands": "xmm1, qword ptr [rsi + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e80e",
+          "bytes": "f30f5ad6",
+          "mnemonic": "cvtss2sd",
+          "operands": "xmm2, xmm6",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e812",
+          "bytes": "f20f5cc8",
+          "mnemonic": "subsd",
+          "operands": "xmm1, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e816",
+          "bytes": "660f2ed1",
+          "mnemonic": "ucomisd",
+          "operands": "xmm2, xmm1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e81a",
+          "bytes": "0f93c0",
+          "mnemonic": "setae",
+          "operands": "al",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e81d",
+          "bytes": "0f28742420",
+          "mnemonic": "movaps",
+          "operands": "xmm6, xmmword ptr [rsp + 0x20]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e822",
+          "bytes": "4883c438",
+          "mnemonic": "add",
+          "operands": "rsp, 0x38",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e826",
+          "bytes": "5f",
+          "mnemonic": "pop",
+          "operands": "rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e827",
+          "bytes": "5e",
+          "mnemonic": "pop",
+          "operands": "rsi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e828",
+          "bytes": "c3",
+          "mnemonic": "ret",
+          "operands": "",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e829",
+          "bytes": "4889f9",
+          "mnemonic": "mov",
+          "operands": "rcx, rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e82c",
+          "bytes": "e8abc0ac0a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e831",
+          "bytes": "4889c6",
+          "mnemonic": "mov",
+          "operands": "rsi, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e834",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e837",
+          "bytes": "75a4",
+          "mnemonic": "jne",
+          "operands": "0x45e7dd",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e839",
+          "bytes": "31c0",
+          "mnemonic": "xor",
+          "operands": "eax, eax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e83b",
+          "bytes": "ebe0",
+          "mnemonic": "jmp",
+          "operands": "0x45e81d",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e83d",
+          "bytes": "488b87b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rdi + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e844",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e847",
+          "bytes": "7508",
+          "mnemonic": "jne",
+          "operands": "0x45e851",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e849",
+          "bytes": "4889f9",
+          "mnemonic": "mov",
+          "operands": "rcx, rdi",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e84c",
+          "bytes": "e88bc0ac0a",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e851",
+          "bytes": "0f57c0",
+          "mnemonic": "xorps",
+          "operands": "xmm0, xmm0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e854",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0x45e85c",
+          "bytes": "eba4",
+          "mnemonic": "jmp",
+          "operands": "0x45e802",
+          "rip_constants": []
+        }
+      ]
+    },
+    {
+      "capture": "/tmp/winshipping-fortnite-refresh-20261101.mempe",
+      "start_rva": "0xb67c3b6",
+      "end_rva_exclusive": "0xb67c3eb",
+      "sha256": "d0fe737639680fba4c7afddeb45db840cdde317ff1018e75fb3d67226ab2c8c8",
+      "instructions": [
+        {
+          "rva": "0xb67c3b6",
+          "bytes": "4883ec28",
+          "mnemonic": "sub",
+          "operands": "rsp, 0x28",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3ba",
+          "bytes": "f681f802000001",
+          "mnemonic": "test",
+          "operands": "byte ptr [rcx + 0x2f8], 1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3c1",
+          "bytes": "750d",
+          "mnemonic": "jne",
+          "operands": "0xb67c3d0",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3c3",
+          "bytes": "f30f1081e8020000",
+          "mnemonic": "movss",
+          "operands": "xmm0, dword ptr [rcx + 0x2e8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3cb",
+          "bytes": "4883c428",
+          "mnemonic": "add",
+          "operands": "rsp, 0x28",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3cf",
+          "bytes": "c3",
+          "mnemonic": "ret",
+          "operands": "",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3d0",
+          "bytes": "488b81b0000000",
+          "mnemonic": "mov",
+          "operands": "rax, qword ptr [rcx + 0xb0]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3d7",
+          "bytes": "4885c0",
+          "mnemonic": "test",
+          "operands": "rax, rax",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3da",
+          "bytes": "7505",
+          "mnemonic": "jne",
+          "operands": "0xb67c3e1",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3dc",
+          "bytes": "e8fbe48aff",
+          "mnemonic": "call",
+          "operands": "0xaf2a8dc",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3e1",
+          "bytes": "f20f5a80b8070000",
+          "mnemonic": "cvtsd2ss",
+          "operands": "xmm0, qword ptr [rax + 0x7b8]",
+          "rip_constants": []
+        },
+        {
+          "rva": "0xb67c3e9",
+          "bytes": "ebe0",
+          "mnemonic": "jmp",
+          "operands": "0xb67c3cb",
+          "rip_constants": []
+        }
+      ]
+    }
+  ],
+  "proof_scope": [
+    "The exact reflected flag name and bit selection establish lane semantics, independently of their adjacency or equal sampled values.",
+    "The special component byte+0x2F8 bit0 can substitute current World time instead of either stored timestamp; its name is not established here.",
+    "Native WasRecentlyRendered function atRVA0x45E7C0 and the getter at0xB67C3B6 independently read+0x2E8, convert its float value, and use World+0x7B8; their source symbol names are inferred from behavior rather than debug symbols.",
+    "Code was disassembled offline from retained partial module captures. No live read, execution, production edit or forced rendering was performed.",
+    "On-screen render recency remains a recency heuristic; this proof does not establish authoritative line-of-sight."
+  ]
+}

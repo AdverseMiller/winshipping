@@ -1,4 +1,4 @@
-#include "overlay/native/Tu104PersistentPlaneLogic.hpp"
+#include "platform/pc/display/Tu104PersistentPlaneLogic.hpp"
 #include "ui/UiDrawList.hpp"
 #include "weapon_icon_ids.h"
 
@@ -663,6 +663,12 @@ void testBlockLinearPainter() {
             "block-linear box corners");
     require(pixels[tu104_plane_detail::blockLinearOffset(8, 4, pitch, 0) / 4] == 0,
             "block-linear box interior remains transparent");
+    Vancar::Ui::UiDrawList menu;
+    menu.addFilledRectangle(6, 4, 4, 4, 0xFFF00000U);
+    require(painter.render(input, nullptr, nullptr, &menu), "block-linear menu cache paints");
+    require(pixels[tu104_plane_detail::blockLinearOffset(8, 5, pitch, 0) / 4] == tu104_plane_detail::argb8(0xFFF00000U), "block-linear menu pixel uses swizzled storage offset");
+    require(painter.render(input, nullptr, nullptr, nullptr), "block-linear menu cache clears");
+    require(pixels[tu104_plane_detail::blockLinearOffset(8, 5, pitch, 0) / 4] == 0, "block-linear menu teardown restores transparent box interior");
     painter.clear();
     require(
         std::none_of(pixels.begin(), pixels.end(), [white](auto value) { return value == white; }),
@@ -794,6 +800,64 @@ void testPainterUiCompositionAndPixelDiff() {
             "hiding UI clears its prior pixels");
     require(pixels[12 * width + 20] == tu104_plane_detail::argb8(Aqua),
             "game overlay remains after UI is hidden");
+}
+
+void testPainterCachedMenuLayer() {
+    constexpr unsigned width = 32, height = 24;
+    constexpr std::uint32_t Red = 0xFFF00000U;
+    constexpr std::uint32_t Blue = 0xC00003FFU;
+    constexpr std::uint32_t Aqua = 0xC00FFFFFU;
+    std::vector<std::uint32_t> pixels(width * height, 0);
+    tu104_plane_detail::PlanePainter painter(pixels.data(), width, height, width * 4);
+    Vancar::Ui::UiDrawList dynamic;
+    Vancar::Ui::UiDrawList menu;
+    dynamic.addFilledRectangle(5, 5, 10, 10, Aqua);
+    menu.addFilledRectangle(0, 0, 10, 10, Red);
+    auto input = frame(width, height);
+    tu104_plane_detail::PlanePaintTiming timing;
+    require(painter.render(input, &dynamic, &timing, &menu) && timing.menuRebuilt, "first menu frame builds its cached layer");
+    require(pixels[5 * width + 5] == tu104_plane_detail::argb8(Red) && pixels[5 * width + 12] == tu104_plane_detail::argb8(Aqua), "menu remains above dynamic pixels");
+    dynamic.clear();
+    dynamic.addFilledRectangle(10, 5, 10, 10, Aqua);
+    require(painter.render(input, &dynamic, &timing, &menu) && timing.changed && !timing.menuRebuilt, "dynamic update reuses the menu layer");
+    require(pixels[5 * width + 5] == tu104_plane_detail::argb8(Red) && pixels[5 * width + 12] == tu104_plane_detail::argb8(Aqua), "dynamic update preserves cached menu pixels");
+    menu.clear();
+    menu.addFilledRectangle(0, 0, 10, 10, Blue);
+    require(painter.render(input, &dynamic, &timing, &menu) && timing.menuRebuilt, "changed menu rebuilds its layer");
+    require(pixels[5 * width + 5] == tu104_plane_detail::argb8(Blue), "changed menu pixels replace old colors");
+    require(painter.render(input, &dynamic, &timing, nullptr) && timing.changed && !timing.menuRebuilt, "hiding menu restores dynamic layer");
+    require(pixels[5 * width + 5] == 0 && pixels[5 * width + 12] == tu104_plane_detail::argb8(Aqua), "hiding menu clears only its uncovered pixels");
+    painter.clear();
+    require(pixels[5 * width + 12] == 0, "clear removes the dynamic layer after menu teardown");
+}
+
+void testPainterCachedMenuMatchesComposedFrames() {
+    constexpr unsigned width = 96, height = 64;
+    std::vector<std::uint32_t> separatePixels(width * height, 0);
+    std::vector<std::uint32_t> composedPixels(width * height, 0);
+    tu104_plane_detail::PlanePainter separate(separatePixels.data(), width, height, width * 4);
+    tu104_plane_detail::PlanePainter composed(composedPixels.data(), width, height, width * 4);
+    Vancar::Ui::UiDrawList dynamic;
+    Vancar::Ui::UiDrawList menu;
+    Vancar::Ui::UiDrawList combined;
+    auto input = frame(width, height);
+    for (unsigned step = 0; step < 70; ++step) {
+        dynamic.clear();
+        dynamic.addFilledRectangle(static_cast<int>(step % 80), static_cast<int>((step * 3) % 48), 15, 13, 0xC00FFFFFU);
+        if (step % 7 == 0) {
+            menu.clear();
+            if (step % 21 != 0) {
+                menu.addRoundedRectangle(10 + static_cast<int>(step % 14), 8, 48, 36, 5, step % 2 ? 0xFFF00000U : 0xC00003FFU);
+                menu.addText(16 + static_cast<int>(step % 14), 15, 40, 22, "MENU", 0xFFFFFFFFU, 0, 0xC00003FFU);
+            }
+        }
+        combined.clear();
+        combined.appendFrom(dynamic);
+        combined.appendFrom(menu);
+        require(separate.render(input, &dynamic, nullptr, menu.empty() ? nullptr : &menu), "cached menu sequence renders");
+        require(composed.render(input, &combined), "composed menu sequence renders");
+        require(separatePixels == composedPixels, "cached menu pixels match full composition across movement and menu changes");
+    }
 }
 
 void testPainterFullResolutionStrokeWidths() {
@@ -1019,6 +1083,8 @@ int main() {
         testBlockLinear16Painter();
         testPainterCurrentProtocolFeatures();
         testPainterUiCompositionAndPixelDiff();
+        testPainterCachedMenuLayer();
+        testPainterCachedMenuMatchesComposedFrames();
         testPainterFullResolutionStrokeWidths();
         testPainterWeaponAndSpikeIcons();
         testColorConversion();

@@ -1,0 +1,84 @@
+{
+  "examples": {},
+  "issue_counts": {},
+  "mapping": "43.00-CL-59596594-Fortnite.usmap",
+  "member_offsets": {
+    "Engine.Actor.RootComponent": 432,
+    "Engine.GameStateBase.PlayerArray": 656,
+    "Engine.PlayerController.AcknowledgedPawn": 800,
+    "Engine.World.PersistentLevel": 64,
+    "FortniteGame.FortPawn.CurrentWeapon": 2528,
+    "FortniteGame.FortPawn.bIsDBNO": 2194,
+    "FortniteGame.FortPickupsParent.PickupRarityLevel": 900,
+    "FortniteGame.FortPlayerPawn.CurrentVehicle": 11488,
+    "FortniteGame.FortPlayerPawnAthena.CustomDepthComponent": 20136,
+    "FortniteGame.FortPlayerStateAthena.TeamIndex": 3969,
+    "FortniteGame.FortWeapon.WeaponData": 1616
+  },
+  "statistics": {
+    "class_coverage": 1.0,
+    "class_expected": 24490,
+    "class_generated": 24490,
+    "class_headers": 4514,
+    "function_files": 2761,
+    "functions_coverage": 1.0,
+    "functions_expected": 89075,
+    "functions_generated": 90368,
+    "mapping_compressed_bytes": 2227980,
+    "mapping_enum_count": 6816,
+    "mapping_enum_value_count": 41636,
+    "mapping_name_count": 198023,
+    "mapping_property_count": 178100,
+    "mapping_struct_count": 51656,
+    "mapping_uncompressed_bytes": 7592909,
+    "mapping_unknown_property_types": 8,
+    "object_dump_count": 445537,
+    "parameter_headers": 1009,
+    "parameter_types": 56981,
+    "parameters_coverage": 1.0,
+    "parameters_expected": 56966,
+    "parameters_generated": 56966,
+    "property_dump_count": 445537,
+    "reflected_types": 46264,
+    "scriptstruct_coverage": 1.0,
+    "scriptstruct_expected": 21774,
+    "scriptstruct_generated": 21774,
+    "struct_headers": 1372,
+    "unresolved_transient_name_objects": 1,
+    "unresolved_transient_name_records": 2
+  },
+  "transient_name_records": [
+    {
+      "address": "0x7fede45ca000",
+      "index": "00058EDE",
+      "kind": "Border",
+      "line": 363089,
+      "name": "BacchusShowdownScreen.BacchusShowdownScreen_C.WidgetTree.InvalidFortniteName",
+      "source": "GObjects-Dump.txt"
+    },
+    {
+      "address": "0x7fede45ca000",
+      "index": "00058EDE",
+      "kind": "Border",
+      "line": 657235,
+      "name": "BacchusShowdownScreen.BacchusShowdownScreen_C.WidgetTree.InvalidFortniteName",
+      "source": "GObjects-Dump-WithProperties.txt"
+    }
+  ],
+  "warning_counts": {
+    "unknown_mapping_property_type": 8,
+    "unresolved_transient_name": 2
+  },
+  "warning_examples": {
+    "unknown_mapping_property_type": [
+      "Verse_success_result.__verse_0x6F604CC0_Success: writer emitted the explicit Unknown descriptor",
+      "Verse_message.__verse_0x589418B4_Key: writer emitted the explicit Unknown descriptor",
+      "Verse_message.__verse_0xEDB05B46_DefaultText: writer emitted the explicit Unknown descriptor",
+      "Verse_message.__verse_0x85420AD2_Substitutions key: writer emitted the explicit Unknown descriptor"
+    ],
+    "unresolved_transient_name": [
+      "GObjects-Dump.txt:363089: [00058EDE] {0x7fede45ca000} Border BacchusShowdownScreen.BacchusShowdownScreen_C.WidgetTree.InvalidFortniteName",
+      "GObjects-Dump-WithProperties.txt:657235: [00058EDE] {0x7fede45ca000} Border BacchusShowdownScreen.BacchusShowdownScreen_C.WidgetTree.InvalidFortniteName"
+    ]
+  }
+}

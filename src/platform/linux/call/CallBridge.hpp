@@ -3,7 +3,6 @@
 #include "platform/linux/call/ReflectedCallClient.hpp"
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,19 +22,11 @@ struct CallResponse {
     ReflectedCallResult result;
 };
 
-class CallBridge {
-  public:
-    CallBridge();
-    CallBridge(const CallBridge&) = delete;
-    CallBridge& operator=(const CallBridge&) = delete;
-    ~CallBridge();
+namespace bridge {
 
-    void setContext(CallContext context);
-    CallResponse Execute(std::uint64_t object, std::string_view ownerName, std::string_view functionName, const std::vector<std::uint8_t>& parameters, std::uint64_t objectSlot = 0, std::uint32_t timeoutMs = 2000);
+void SetContext(CallContext context);
+CallResponse Execute(std::uint64_t object, std::string_view ownerName, std::string_view functionName, const std::vector<std::uint8_t>& parameters, std::uint64_t objectSlot = 0, std::uint32_t timeoutMs = 2000);
 
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
+}
 
 }

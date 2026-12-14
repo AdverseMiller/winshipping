@@ -1,10 +1,11 @@
 #include "input/MouseMotion.hpp"
+#include "math/Finite.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 MouseCounts MouseMotion::step(double pitchDegrees, double yawDegrees, double degreesPerCount) {
-    if (!std::isfinite(pitchDegrees) || !std::isfinite(yawDegrees) || !std::isfinite(degreesPerCount) || degreesPerCount < 0.001 || degreesPerCount > 0.2) {
+    if (!Winshipping::Math::isFinite(pitchDegrees) || !Winshipping::Math::isFinite(yawDegrees) || !Winshipping::Math::isFinite(degreesPerCount) || degreesPerCount < 0.001 || degreesPerCount > 0.2) {
         reset();
         return {};
     }

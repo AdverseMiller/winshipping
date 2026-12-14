@@ -1,0 +1,9 @@
+# ShellUI frame pool experiment
+
+`WINSHIPPING_SHELL_FRAME_POOL=1` enables a bounded alternative to the menu worker's per-frame 8,294,400-byte `malloc` and mailbox-node allocation. The flag defaults to `0`; the legacy menu path and the separate FrameReceiver mailbox remain unchanged until this path is enabled and validated on the console.
+
+At bridge start, the pool allocates exactly three complete raster frames. One worker moves a free slot to writing, renders the frame, and atomically publishes it. Publishing a newer frame returns only the displaced unpublished slot to the pool. The ShellUI callback atomically takes the latest slot and owns it through an upload attempt or retry. It releases that slot after a successful upload or when a newer frame supersedes it. If all three slots are busy, the worker keeps its dirty state and retries on the next loop instead of dropping the menu change or allocating a fourth frame.
+
+Shutdown joins the worker, drains the unpublished slot, and releases the UI-held slot after the update hook is quiescent. Only then can the pool free its three allocations. The maximum frame storage is three times `sizeof(ShellOwnedFrame) + sizeof(WinshippingPs4RasterHeader) + 8,294,400`, allocated once per bridge start; no frame or mailbox node is allocated during updates.
+
+`bash tests/run_ps4_shell_frame_pool_test.sh` checks exhaustion, ownership, drain, destroy/reinit, and 50,000 concurrent publications with a delayed reader that verifies frame bytes remain unchanged while held. The same stress passed under ThreadSanitizer and AddressSanitizer/UBSan on the host. Isolated PS4 PRXs built with the flag both off and on; neither build was deployed. Console memory use, latency, and shutdown behavior still require live validation before enabling the pool by default.
