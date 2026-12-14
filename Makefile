@@ -17,6 +17,17 @@ DEPENDENCIES := $(OBJECTS:.o=.d)
 LINUX_X11_PACKAGES := x11 xrender xfixes xcomposite xtst xext
 LINUX_X11_CFLAGS = $(shell pkg-config --cflags $(LINUX_X11_PACKAGES))
 LINUX_X11_LIBS = $(shell pkg-config --libs $(LINUX_X11_PACKAGES))
+WAYLAND_PACKAGES := wayland-client
+WAYLAND_CFLAGS = $(shell pkg-config --cflags $(WAYLAND_PACKAGES))
+WAYLAND_LIBS = $(shell pkg-config --libs $(WAYLAND_PACKAGES))
+WAYLAND_PROTOCOL_XML := third_party/wayland/wlr-layer-shell-unstable-v1.xml
+WAYLAND_PROTOCOL_DIR := $(BUILD_DIR)/wayland-protocol
+WAYLAND_PROTOCOL_HEADER := $(WAYLAND_PROTOCOL_DIR)/wlr-layer-shell-client-protocol.h
+WAYLAND_PROTOCOL_CODE := $(WAYLAND_PROTOCOL_DIR)/wlr-layer-shell-protocol.c
+WAYLAND_PROTOCOL_OBJECT := $(WAYLAND_PROTOCOL_DIR)/wlr-layer-shell-protocol.o
+WAYLAND_XDG_CODE := $(WAYLAND_PROTOCOL_DIR)/xdg-shell-protocol.c
+WAYLAND_XDG_OBJECT := $(WAYLAND_PROTOCOL_DIR)/xdg-shell-protocol.o
+WAYLAND_PREVIEW := $(BUILD_DIR)/wayland-overlay-preview
 LINUX_PLATFORM_SOURCES := $(shell find src/platform/linux -name '*.cpp' ! -path 'src/platform/linux/memory/MapHelper.cpp' ! -path 'src/platform/linux/agent/Entry.cpp' -print)
 LINUX_SOURCES := $(COMMON_SOURCES) $(LINUX_PLATFORM_SOURCES) src/platform/ps4/agent/CommandWire.cpp src/platform/ps4/display/shell/runtime/VehicleFlightPlan.cpp
 LINUX_OBJECTS := $(patsubst src/%.cpp,$(BUILD_DIR)/linux/%.o,$(LINUX_SOURCES))
@@ -41,10 +52,11 @@ OVERLAY_DIR := tools/tu104-bar1-overlay
 OVERLAY_PROTOCOL := $(OVERLAY_DIR)/box_stream_protocol.h
 OVERLAY_RASTER := $(BUILD_DIR)/frame_raster.o
 
-.PHONY: all pc linux linux-memory-driver linux-mapper-helper linux-agent-preload-test stage-linux-agent linux-agent-driver linux-reflected-call-tool linux-call-benchmark ps4 ps4-host ps4-experimental-bridge clean test-pc test-linux-memory test-linux-x11 test-linux-dirty-image test-linux-flight-direction test-linux-mapper-live test-linux-agent test-linux-reflected-call-preflight test-retained test-native test-menu test-mouse test-items test-aim test-bones test-finite test-world test-chests test-box-frame
+.PHONY: all pc linux linux-wayland-preview linux-memory-driver linux-mapper-helper linux-agent-preload-test stage-linux-agent linux-agent-driver linux-reflected-call-tool linux-call-benchmark ps4 ps4-host ps4-experimental-bridge clean test-pc test-linux-memory test-linux-x11 test-linux-dirty-image test-linux-flight-direction test-linux-mapper-live test-linux-agent test-linux-reflected-call-preflight test-retained test-native test-menu test-mouse test-items test-aim test-bones test-finite test-world test-chests test-box-frame
 all: $(TARGET) $(LINUX_TARGET)
 pc: $(TARGET)
 linux: $(LINUX_TARGET)
+linux-wayland-preview: $(WAYLAND_PREVIEW)
 linux-memory-driver:
 	$(MAKE) -C /lib/modules/$(shell uname -r)/build M=$(CURDIR)/src/platform/linux/memory/driver LLVM=1 modules
 linux-mapper-helper: $(LINUX_HELPER_TARGET)
@@ -79,6 +91,27 @@ $(TARGET): $(OBJECTS) $(OVERLAY_RASTER)
 
 $(LINUX_TARGET): $(LINUX_OBJECTS) $(OVERLAY_RASTER)
 	$(CXX) $(CXXFLAGS) $(LINUX_OBJECTS) $(OVERLAY_RASTER) -lm -ldl -lpthread $(LINUX_X11_LIBS) -o $@
+
+$(WAYLAND_PROTOCOL_HEADER): $(WAYLAND_PROTOCOL_XML) | $(BUILD_DIR)
+	mkdir -p $(WAYLAND_PROTOCOL_DIR)
+	wayland-scanner client-header $< $@
+
+$(WAYLAND_PROTOCOL_CODE): $(WAYLAND_PROTOCOL_XML) | $(BUILD_DIR)
+	mkdir -p $(WAYLAND_PROTOCOL_DIR)
+	wayland-scanner private-code $< $@
+
+$(WAYLAND_PROTOCOL_OBJECT): $(WAYLAND_PROTOCOL_CODE) $(WAYLAND_PROTOCOL_HEADER)
+	$(CC) $(WAYLAND_CFLAGS) -I$(WAYLAND_PROTOCOL_DIR) $(CFLAGS) -c $< -o $@
+
+$(WAYLAND_XDG_CODE): third_party/wayland/xdg-shell.xml | $(BUILD_DIR)
+	mkdir -p $(WAYLAND_PROTOCOL_DIR)
+	wayland-scanner private-code $< $@
+
+$(WAYLAND_XDG_OBJECT): $(WAYLAND_XDG_CODE)
+	$(CC) $(WAYLAND_CFLAGS) -I$(WAYLAND_PROTOCOL_DIR) $(CFLAGS) -c $< -o $@
+
+$(WAYLAND_PREVIEW): tools/wayland-overlay-preview.cpp src/ui/UiDrawList.cpp src/ui/BitmapFont.cpp $(WAYLAND_PROTOCOL_HEADER) $(WAYLAND_PROTOCOL_OBJECT) $(WAYLAND_XDG_OBJECT) | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(WAYLAND_CFLAGS) -I$(WAYLAND_PROTOCOL_DIR) $(CXXFLAGS) tools/wayland-overlay-preview.cpp src/ui/UiDrawList.cpp src/ui/BitmapFont.cpp $(WAYLAND_PROTOCOL_OBJECT) $(WAYLAND_XDG_OBJECT) $(WAYLAND_LIBS) -lm -o $@
 
 $(BUILD_DIR)/linux/%.o: src/%.cpp $(OVERLAY_PROTOCOL) | $(BUILD_DIR)
 	mkdir -p $(dir $@)
@@ -239,7 +272,7 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 clean:
-	rm -f $(OBJECTS) $(DEPENDENCIES) $(LINUX_OBJECTS) $(LINUX_DEPENDENCIES) $(LINUX_HELPER_OBJECT) $(LINUX_HELPER_DEPENDENCY) $(OVERLAY_RASTER) $(TARGET) $(LINUX_TARGET) $(LINUX_HELPER_TARGET) $(LINUX_AGENT_TARGET) $(LINUX_AGENT_TEST) $(LINUX_X11_SMOKE) $(LINUX_MEMORY_TEST) $(LINUX_MAPPER_SMOKE) $(LINUX_DIRECT_MEMORY_TEST) $(LINUX_DIRECT_MEMORY_BENCHMARK) $(BUILD_DIR)/linux-flight-direction-test $(BUILD_DIR)/retained-overlay-test $(BUILD_DIR)/native-memory-test $(BUILD_DIR)/menu-test $(BUILD_DIR)/item-overlay-test $(BUILD_DIR)/weapon-definition-classifier-test $(BUILD_DIR)/world-object-policy-test $(BUILD_DIR)/world-object-overlay-test $(BUILD_DIR)/chest-class-identity-test $(BUILD_DIR)/name-codec-test $(BUILD_DIR)/finite-test $(BUILD_DIR)/aim-policy-test $(BUILD_DIR)/bone-profile-test $(BUILD_DIR)/mouse-input-test $(BUILD_DIR)/mouse-capture $(BUILD_DIR)/mouse-pattern-test
+	rm -f $(OBJECTS) $(DEPENDENCIES) $(LINUX_OBJECTS) $(LINUX_DEPENDENCIES) $(LINUX_HELPER_OBJECT) $(LINUX_HELPER_DEPENDENCY) $(OVERLAY_RASTER) $(TARGET) $(LINUX_TARGET) $(LINUX_HELPER_TARGET) $(LINUX_AGENT_TARGET) $(LINUX_AGENT_TEST) $(LINUX_X11_SMOKE) $(LINUX_MEMORY_TEST) $(LINUX_MAPPER_SMOKE) $(LINUX_DIRECT_MEMORY_TEST) $(LINUX_DIRECT_MEMORY_BENCHMARK) $(WAYLAND_PREVIEW) $(WAYLAND_PROTOCOL_HEADER) $(WAYLAND_PROTOCOL_CODE) $(WAYLAND_PROTOCOL_OBJECT) $(WAYLAND_XDG_CODE) $(WAYLAND_XDG_OBJECT) $(BUILD_DIR)/linux-flight-direction-test $(BUILD_DIR)/retained-overlay-test $(BUILD_DIR)/native-memory-test $(BUILD_DIR)/menu-test $(BUILD_DIR)/item-overlay-test $(BUILD_DIR)/weapon-definition-classifier-test $(BUILD_DIR)/world-object-policy-test $(BUILD_DIR)/world-object-overlay-test $(BUILD_DIR)/chest-class-identity-test $(BUILD_DIR)/name-codec-test $(BUILD_DIR)/finite-test $(BUILD_DIR)/aim-policy-test $(BUILD_DIR)/bone-profile-test $(BUILD_DIR)/mouse-input-test $(BUILD_DIR)/mouse-capture $(BUILD_DIR)/mouse-pattern-test
 
 -include $(DEPENDENCIES) $(LINUX_DEPENDENCIES) $(LINUX_HELPER_DEPENDENCY)
 include mk/ps4.mk
